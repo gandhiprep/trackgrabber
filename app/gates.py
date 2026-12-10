@@ -704,14 +704,19 @@ def _hypeddit(ctx, page, settings, say, got, deadline) -> None:
             progressed = True
             page.wait_for_timeout(800)
 
-        # Spotify / SoundCloud "connect" style buttons (API gates)
+        # Spotify / SoundCloud "connect" style buttons (API gates). Hypeddit's just say "Connect",
+        # with the sign-in address in their onclick.
         for btn in _visible(scope.locator("a, button")):
             try:
                 label = (btn.inner_text() or "").strip().lower()
+                onclick = btn.get_attribute("onclick") or ""
             except Exception:
                 continue
-            if re.match(r"^(connect|log ?in|sign ?in|continue with)\b.*(spotify|soundcloud|youtube|deezer|apple)", label) and label not in seen_buttons:
-                seen_buttons.add(label)
+            oauth = re.search(r"accounts\.spotify\.com/authorize|soundcloud\.com/connect|deezer\.com/oauth", onclick)
+            named = re.match(r"^(connect|log ?in|sign ?in|continue with)\b.*(spotify|soundcloud|youtube|deezer|apple)", label)
+            key = "connect:" + (label if named else onclick[:120])
+            if (named or (oauth and re.match(r"^(connect|log ?in|sign ?in|continue)\b", label))) and key not in seen_buttons:
+                seen_buttons.add(key)
                 try:
                     with ctx.expect_page(timeout=8000) as pinfo:
                         _click(btn)

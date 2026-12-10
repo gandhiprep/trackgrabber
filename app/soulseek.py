@@ -29,7 +29,8 @@ log = logging.getLogger(__name__)
 class Slskd:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
-        self.search_lock = threading.Lock()
+        # a few searches at once; slskd answers 429 if pushed harder (handled below)
+        self.search_lock = threading.Semaphore(3)
         self._lock = threading.Lock()
 
     @property
@@ -139,6 +140,14 @@ soulseek:
                     "state": d.get("state")}
         except Exception:
             return {"running": False, "connected": False, "logged_in": False, "state": "not running"}
+
+    def reconnect_soon(self) -> None:
+        """Restart the client at most once a minute while it's offline (many tracks may ask at once)."""
+        with self._lock:
+            if time.time() - getattr(self, "_last_reconnect", 0) < 60:
+                return
+            self._last_reconnect = time.time()
+        threading.Thread(target=self.restart, daemon=True).start()
 
     def wait_logged_in(self, seconds: int = 30) -> bool:
         end = time.time() + seconds
@@ -269,23 +278,33 @@ SLSKD = Slskd()
 
 # ------------------------------------------------------------------ search strategy
 
-def queries_for(name: textmatch.TrackName) -> list[str]:
-    """Several searches, from specific to loose (exact search is usually too narrow)."""
-    def q(*parts: str) -> str:
-        words = []
-        for p in parts:
-            for w in textmatch.norm(p).split():
-                if len(w) > 1 and w not in words and w not in ("the", "and", "feat", "ft", "remix", "edit", "mix"):
-                    words.append(w)
-        return " ".join(words)
+STOP_WORDS = {"the", "and", "feat", "ft", "featuring", "remix", "edit", "mix", "original", "extended", "radio",
+              "version", "vip", "bootleg", "rework", "flip", "free", "download", "dl", "x", "vs", "with", "of",
+              "a", "an", "to", "in", "on", "my", "me", "you", "it", "is", "pt", "part"}
 
-    artist = name.artists[0] if name.artists else ""
-    remixer = " ".join(name.remixers)
+
+def _keywords(text: str, n: int) -> list[str]:
+    """The n most distinctive words (longest first), kept in their original order."""
+    words = []
+    for w in textmatch.norm(text).split():
+        if len(w) > 1 and w not in STOP_WORDS and w not in words:
+            words.append(w)
+    keep = set(sorted(words, key=len, reverse=True)[:n])
+    return [w for w in words if w in keep]
+
+
+def queries_for(name: textmatch.TrackName) -> list[str]:
+    """Broad searches (Soulseek only returns files containing every word searched, so fewer
+    words find more). The results are pooled, then judged on title, artist and length."""
+    title = _keywords(name.core_title, 3)
+    remixer = _keywords(" ".join(name.remixers), 2)
+    artist = _keywords(name.artists[0], 2) if name.artists else []
+    long_enough = len(title) >= 2 or bool(title and len(title[0]) >= 5)
     out = [
-        q(artist, name.core_title, remixer),
-        q(name.core_title, remixer) if remixer else "",
-        q(artist, name.core_title),
-        q(name.core_title) if len(name.core_title) >= 6 or len(name.core_title.split()) >= 2 else "",
+        " ".join(title + remixer) if remixer else "",          # remixes are often named "Title (Remixer Remix)"
+        " ".join(title) if long_enough else "",                 # broadest: just the title
+        " ".join(artist[:1] + title),                           # artist + title
+        " ".join(artist + title + remixer) if remixer else "",  # in case artist and title were swapped on SoundCloud
     ]
     # a raw (not de-leeted) variant when the title used digit-for-letter spelling
     seen, final = set(), []
@@ -350,6 +369,10 @@ def auto_pick(ranked: list[Ranked], sc_seconds: float | None, threshold: float) 
     for r in ranked:
         length = r.cand.get("length")
         length_ok = (length and sc_seconds and abs(length - sc_seconds) <= 6) or (not length and r.score >= 95)
-        if r.score >= threshold and length_ok:
+        # title matches and the length is within 3 seconds: the same track, even if the file
+        # name leaves out the artist
+        same_by_length = ("title matches" in r.reason and "length matches" in r.reason
+                          and "remix" not in r.reason)
+        if (r.score >= threshold and length_ok) or same_by_length:
             ok.append(r)
     return ok

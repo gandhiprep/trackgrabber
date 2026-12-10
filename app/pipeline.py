@@ -17,19 +17,20 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from . import config, gates, rekordbox, soulseek, soundcloud, tagging, textmatch
+from . import config, gates, rekordbox, report, soulseek, soundcloud, tagging, textmatch
 from .models import (CHECKING, DONE, DOWNLOADING, FAILED, IN_LIBRARY, NEEDS_REVIEW, QUEUED, SKIPPED,
                      Job, Review, TrackJob)
 
 log = logging.getLogger(__name__)
 TERMINAL = {DONE, FAILED, IN_LIBRARY, SKIPPED}
 RIP_COMMENT = "TrackGrabber: SoundCloud stream rip (low quality)"
+GOOD_EXT = {".wav", ".aiff", ".aif", ".flac", ".mp3"}
 
 
 class Manager:
     def __init__(self) -> None:
         self.jobs: dict[str, Job] = {}
-        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="track")
+        self.pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="track")
         self._finalizing: set[str] = set()
         self._lock = threading.Lock()
         self._skip_rb: set[str] = set()
@@ -49,6 +50,7 @@ class Manager:
             title, tracks = soundcloud.resolve(job.link)
             if not tracks:
                 job.status, job.message = "failed", "No tracks found at that link"
+                self.send_report(job)
                 return
             job.playlist = job.playlist or title or "SoundCloud Downloads"
             job.folder = str(Path(settings["downloads_root"]).expanduser() / soundcloud.safe_name(job.playlist))
@@ -63,6 +65,7 @@ class Manager:
         except Exception as ex:
             log.exception("job failed")
             job.status, job.message = "failed", f"Could not read link: {ex}"
+            self.send_report(job)
 
     def _guard(self, job: Job, tj: TrackJob, fn: Callable, *args) -> None:
         try:
@@ -119,6 +122,14 @@ class Manager:
         base = soundcloud.safe_name(f"{tj.sc.artist} - {tj.sc.title}")
         tj.status = DOWNLOADING
 
+        # Got it in an earlier (maybe interrupted) run of this link? Reuse it.
+        if folder.exists():
+            earlier = [p for p in folder.glob(f"{base}.*")
+                       if p.suffix.lower() in GOOD_EXT and not tagging.is_rip(p)]
+            if earlier:
+                tj.say("Already downloaded in an earlier run: reusing it")
+                return self._finish(job, tj, earlier[0], "Earlier download")
+
         # 2a. SoundCloud's own download button
         if tj.sc.downloadable:
             tj.say("SoundCloud free download available")
@@ -162,24 +173,37 @@ class Manager:
             tj.say("Connecting to Soulseek...")
             sl.start()
             if not sl.wait_logged_in(45):
-                tj.say("Soulseek not connected (is Soulseek QT using the same account?)")
-                return self._rip(job, tj)
+                # Usually Soulseek QT is open with the same account and keeps kicking us off.
+                # Wait (and keep reconnecting) rather than settle for a low-quality rip.
+                tj.say("Waiting for Soulseek: quit Soulseek QT if it's open (it uses the same account)")
+                job.message = "Soulseek isn't connected: quit Soulseek QT if it's open (same account)"
+                end = time.time() + 600
+                while time.time() < end and not sl.status().get("logged_in"):
+                    sl.reconnect_soon()
+                    time.sleep(5)
+                if not sl.status().get("logged_in"):
+                    tj.say(f"Soulseek still not connected after 10 minutes ({sl.status().get('state')})")
+                    return self._rip(job, tj)
+                tj.say("Soulseek connected")
+                job.message = f"{len(job.tracks)} track(s)"
 
         name = textmatch.parse(tj.sc.artist, tj.sc.title)
         exclude = tj.exclude
         ranked: list[soulseek.Ranked] = tj.ranked
         if not ranked:
-            files: list[dict] = []
-            for q in soulseek.queries_for(name):
-                tj.say(f"Soulseek search: \"{q}\"")
+            # all searches at once, results pooled, then judged on title, artist and length
+            queries = soulseek.queries_for(name)
+            tj.say("Soulseek searches: " + ", ".join(f'"{q}"' for q in queries))
+
+            def one(q):
                 try:
-                    files += sl.search(q, settings["soulseek_search_timeout"])
+                    return sl.search(q, settings["soulseek_search_timeout"])
                 except Exception as ex:
-                    tj.say(f"search failed: {ex}")
-                    continue
-                ranked = soulseek.rank(name, files, tj.sc.duration, settings["min_bitrate"])
-                if soulseek.auto_pick(ranked, tj.sc.duration, settings["soulseek_auto_accept"]):
-                    break
+                    tj.say(f"search \"{q}\" failed: {ex}")
+                    return []
+            with ThreadPoolExecutor(max_workers=len(queries) or 1) as pool:
+                files = [f for found in pool.map(one, queries) for f in found]
+            ranked = soulseek.rank(name, files, tj.sc.duration, settings["min_bitrate"])
             tj.ranked = ranked
             tj.say(f"Soulseek: {len(files)} files found, {len(ranked)} plausible")
 
@@ -231,17 +255,37 @@ class Manager:
             p = soundcloud.rip(tj.sc, tmp)
         except Exception as ex:
             tj.status = FAILED
-            tj.say(f"Could not get this track anywhere ({ex})")
+            if "DRM" in str(ex):
+                tj.say("Could not get this track anywhere: no free download or Soulseek match, and "
+                       "SoundCloud locks this one (DRM), so it can't be ripped. Buy it or search Soulseek by hand.")
+            else:
+                tj.say(f"Could not get this track anywhere ({ex})")
+            return
+        length = tagging.info(p).get("length") or 0
+        if tj.sc.duration and length and length < 0.8 * tj.sc.duration:
+            tj.status = FAILED
+            tj.say(f"SoundCloud only plays a {int(length)}-second preview of this track, so it can't be ripped")
             return
         self._finish(job, tj, p, "SoundCloud rip (low quality)", comment=RIP_COMMENT)
+        tj.quality = "MP3 (ripped from SoundCloud's ~160 kbps stream)"
 
     # ---------------------------------------------------------------- finishing
 
     def _finish(self, job: Job, tj: TrackJob, src: Path, source: str, comment: str = "") -> None:
         folder = Path(job.folder)
         folder.mkdir(parents=True, exist_ok=True)
-        dest = gates._unique(folder / f"{soundcloud.safe_name(f'{tj.sc.artist} - {tj.sc.title}')}{src.suffix.lower()}")
-        shutil.move(str(src), dest)
+        base = soundcloud.safe_name(f'{tj.sc.artist} - {tj.sc.title}')
+        # an earlier rip of this track (older versions saved .m4a files some players can't open):
+        # the new copy replaces it
+        for old in [folder / f"{base}.m4a", folder / f"{base}.mp3"]:
+            if old.exists() and old != src and (old.suffix == ".m4a" or tagging.is_rip(old)):
+                old.unlink()
+                tj.say(f"Removed the earlier rip ({old.name})")
+        if src.parent == folder:
+            dest = src  # reused from an earlier run
+        else:
+            dest = gates._unique(folder / f"{base}{src.suffix.lower()}")
+            shutil.move(str(src), dest)
         tagging.ensure_tags(dest, tj.sc.artist, tj.sc.title, comment)
         meta = tagging.info(dest)
         tj.file_path = str(dest)
@@ -295,7 +339,22 @@ class Manager:
             if job.id in self._finalizing:
                 return
             self._finalizing.add(job.id)
-        threading.Thread(target=self._finalize, args=(job,), daemon=True).start()
+        threading.Thread(target=self._finalize_and_report, args=(job,), daemon=True).start()
+
+    def _finalize_and_report(self, job: Job) -> None:
+        try:
+            self._finalize(job)
+        finally:
+            self.send_report(job)
+
+    def send_report(self, job: Job, note: str = "", force: bool = False) -> None:
+        try:
+            msg = report.submit(job, note=note, force=force)
+            if msg:
+                job.report = msg
+        except Exception as ex:
+            log.exception("problem report failed")
+            job.report = f"Couldn't write the problem report: {ex}"
 
     def _finalize(self, job: Job) -> None:
         settings = config.load()

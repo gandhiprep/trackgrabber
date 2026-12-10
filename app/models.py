@@ -102,6 +102,7 @@ class Job:
     tracks: list[TrackJob] = field(default_factory=list)
     folder: str = ""
     rekordbox_message: str = ""
+    report: str = ""                 # problem report result (link or where it was saved)
 
     def to_dict(self) -> dict:
         counts: dict[str, int] = {}
@@ -116,6 +117,7 @@ class Job:
             "message": self.message,
             "folder": self.folder,
             "rekordbox_message": self.rekordbox_message,
+            "report": self.report,
             "counts": counts,
             "tracks": [t.to_dict() for t in self.tracks],
         }

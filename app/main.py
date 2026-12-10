@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -13,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import config, gates, rekordbox, soulseek, soundcloud
+from . import config, gates, rekordbox, report, soulseek, soundcloud, updater
 from .pipeline import MANAGER
 
 config.ensure_dirs()
@@ -42,6 +43,13 @@ class Peek(BaseModel):
     link: str
 
 
+class Note(BaseModel):
+    note: str = ""
+
+
+UPDATE: dict = {}
+
+
 @app.on_event("startup")
 def _startup() -> None:
     def warm():
@@ -49,6 +57,7 @@ def _startup() -> None:
         if s["soulseek_username"]:
             log.info("slskd: %s", soulseek.SLSKD.start())
         rekordbox.LIBRARY.load(s)
+        UPDATE.update(updater.check(s))
     threading.Thread(target=warm, daemon=True).start()
 
 
@@ -74,6 +83,8 @@ def state():
             "tracks": len(rekordbox.LIBRARY.tracks),
             "error": rekordbox.LIBRARY.error,
         },
+        "version": report.version(),
+        "update": UPDATE,
     }
 
 
@@ -137,13 +148,58 @@ def open_folder(job_id: str):
 def save_settings(body: dict):
     before = config.load()
     # empty password field in the form means "keep the saved one"
-    if not body.get("soulseek_password"):
-        body.pop("soulseek_password", None)
+    for secret in ("soulseek_password", "github_token"):
+        if not body.get(secret):
+            body.pop(secret, None)
+    if body.get("github_token"):
+        body["github_token"] = body["github_token"].strip()
+        body["github_repo"] = ""  # found again from the new token
     s = config.save(body)
     if (s["soulseek_username"], s["soulseek_password"]) != (before["soulseek_username"], before["soulseek_password"]):
         threading.Thread(target=soulseek.SLSKD.restart, daemon=True).start()
     rekordbox.LIBRARY.loaded_at = 0
     return config.public_view(s)
+
+
+@app.post("/api/jobs/{job_id}/report")
+def report_job(job_id: str, body: Note):
+    job = MANAGER.jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "No such run")
+    MANAGER.send_report(job, note=body.note, force=True)
+    return {"report": job.report}
+
+
+@app.post("/api/github/test")
+def github_test():
+    s = config.load()
+    if not s.get("github_token"):
+        raise HTTPException(400, "Add a GitHub token first")
+    try:
+        repo = report.GitHub(s).repo()
+    except Exception as ex:
+        raise HTTPException(400, f"GitHub didn't accept the token: {ex}")
+    UPDATE.update(updater.check(config.load()))
+    return {"repo": repo, "update": UPDATE}
+
+
+@app.post("/api/update")
+def update_now():
+    busy = [j for j in MANAGER.jobs.values() if j.status not in ("done", "failed")]
+    if busy:
+        raise HTTPException(409, "Wait for the current runs to finish, then update")
+    msg = updater.update(config.load())
+    UPDATE.update(updater.check(config.load()))
+    if msg.startswith("Updated"):
+        def restart():
+            import time
+            time.sleep(1.0)
+            soulseek.SLSKD.stop()
+            os.environ["TRACKGRABBER_NO_OPEN"] = "1"
+            os.execv(sys.executable, [sys.executable, "-m", "app.main"])
+        threading.Thread(target=restart, daemon=True).start()
+        msg += ". Restarting…"
+    return {"message": msg}
 
 
 @app.post("/api/connect-accounts")
@@ -166,7 +222,8 @@ def library_reload():
 def run() -> None:
     import uvicorn
     port = int(config.load()["app_port"])
-    threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{port}")).start()
+    if not os.environ.pop("TRACKGRABBER_NO_OPEN", None):
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{port}")).start()
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

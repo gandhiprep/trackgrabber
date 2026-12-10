@@ -145,11 +145,31 @@ class BrowserWorker:
     def _loop(self) -> None:
         while True:
             fn, args, fut = self._q.get()
+            for attempt in (1, 2):
+                try:
+                    fut.set_result(fn(self._context(), *args))
+                    break
+                except Exception as ex:
+                    # The browser was closed or crashed: start a fresh one and try once more
+                    if attempt == 1 and "closed" in str(ex).lower():
+                        log.warning("browser connection lost (%s): restarting it", ex)
+                        self._reset()
+                        continue
+                    log.exception("browser task failed")
+                    fut.set_exception(ex)
+                    break
+
+    def _reset(self) -> None:
+        for obj in (self._ctx, self._pw):
             try:
-                fut.set_result(fn(self._context(), *args))
-            except Exception as ex:  # report to caller
-                log.exception("browser task failed")
-                fut.set_exception(ex)
+                if obj is self._pw and obj is not None:
+                    obj.stop()
+                elif obj is not None:
+                    obj.close()
+            except Exception:
+                pass
+        self._ctx = None
+        self._pw = None
 
     def close(self) -> None:
         """Close the app-controlled window so a plain Chrome can use the same profile."""
@@ -423,7 +443,7 @@ def _handle_popup(popup, kind: str, step: str, say) -> None:
         elif "accounts.spotify.com" in host:
             popup.wait_for_timeout(2000)
             if "login" in popup.url:
-                say("Spotify is not logged in: use Settings > Connect accounts once")
+                say("Spotify isn't logged in here: opened and closed it instead")
             _click_first(popup, r"^(agree|accept|allow|continue)", say, "Approved Spotify")
             popup.wait_for_timeout(2500)
         else:
@@ -445,7 +465,7 @@ def _guess_sc_step(url: str) -> str:
 
 def _soundcloud_action(page, step: str, say) -> None:
     if "signin" in page.url:
-        say("SoundCloud is not logged in: use Settings > Connect accounts once")
+        say("SoundCloud isn't logged in here: opened and closed it instead")
     steps = [step] if step in ("follow", "like", "repost") else ["follow", "like", "repost"]
     for s in steps:
         if s == "follow":

@@ -47,7 +47,7 @@ def test_candidate_scoring():
     good, _ = candidate_score(sc, "@@abc\\Music\\Edits\\Pitbull - Hotel Room Service (ILYAA Remix).wav", 204, 203.8)
     orig, _ = candidate_score(sc, "@@abc\\Music\\Pitbull\\05 - Hotel Room Service.mp3", 238, 203.8)
     other, _ = candidate_score(sc, "@@abc\\Music\\Pitbull - Timber.mp3", 204, 203.8)
-    assert good >= 88 > orig and orig > other
+    assert good >= 88 and max(orig, other) < 75
 
 
 def test_original_rejects_remix_candidates():

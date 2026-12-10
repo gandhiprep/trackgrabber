@@ -119,6 +119,15 @@
     <label>Library file (leave blank to find it automatically)<input id="s_rekordbox_db_path" placeholder="~/Library/Pioneer/rekordbox/master.db"></label>
     <div class="actions"><button class="small" onclick="api('/api/library/reload',{}).then(r=>toast(r.error||('Library: '+r.tracks+' tracks')))">Re-read library</button>
       <button class="small" onclick="api('/api/soulseek/restart',{}).then(r=>toast('Soulseek: '+r.result))">Reconnect Soulseek</button></div>
+    <div class="section">Problem reports &amp; updates</div>
+    <div class="connect">
+      With a GitHub token, the app sends a problem report to your <b>trackgrabber</b> repo on GitHub after any run where something went wrong, so it can be fixed for you. It also installs fixes from there each time it starts. Passwords and your email are never included.<br><br>
+      To make the token: on github.com go to <b>Settings → Developer settings → Fine-grained tokens → Generate new token</b>. Under Repository access pick <b>Only select repositories → trackgrabber</b>. Under Permissions set <b>Contents</b> and <b>Issues</b> to <b>Read and write</b>. Generate it, then paste it here.
+    </div>
+    <label>GitHub token<input id="s_github_token" type="password" autocomplete="new-password" placeholder="github_pat_…"></label>
+    <label class="check"><input type="checkbox" id="s_auto_report"> Send a problem report automatically when something goes wrong</label>
+    <label class="check"><input type="checkbox" id="s_auto_update"> Install fixes automatically when the app starts</label>
+    <div class="actions"><button class="small" onclick="saveSettings(true)">Save &amp; test GitHub</button></div>
   </div>
   <div class="dlg-foot"><button class="ghost" onclick="settingsDlg.close()">Cancel</button><button class="primary" onclick="saveSettings()">Save</button></div>
 </dialog>
@@ -175,7 +184,9 @@ function pills(s) {
   const slText = sl.logged_in ? 'Soulseek online' : (s.settings.soulseek_username ? `Soulseek: ${sl.state || 'offline'}` : 'Soulseek: add login');
   const rbDot = rb.error ? 'bad' : rb.running ? 'warn' : 'ok';
   const rbText = rb.error ? 'Rekordbox library not found' : `Rekordbox: ${rb.tracks} tracks${rb.running ? ' · open' : ''}`;
-  return `<span class="pill"><span class="dot ${slDot}"></span>${esc(slText)}</span><span class="pill"><span class="dot ${rbDot}"></span>${esc(rbText)}</span>`;
+  const up = s.update || {};
+  const upd = up.available ? `<span class="pill" style="cursor:pointer" onclick="updateNow()" title="Install the latest fixes and restart"><span class="dot warn"></span>Update available: click to install</span>` : '';
+  return `<span class="pill"><span class="dot ${slDot}"></span>${esc(slText)}</span><span class="pill"><span class="dot ${rbDot}"></span>${esc(rbText)}</span>${upd}`;
 }
 
 const STATUS_LABEL = {queued:'Queued', checking:'Checking', in_library:'Owned', needs_review:'Needs you', downloading:'Working', done:'Got it', failed:'Not found', skipped:'Skipped'};
@@ -234,8 +245,10 @@ function jobHtml(j) {
       <div class="job-title">${esc(j.playlist || 'New link')}</div>
       <div class="job-sub">${esc(statusText)}${j.message ? ' · ' + esc(j.message) : ''} · ${esc(j.link)}</div>
       <div class="counts">${chips}</div></div>
-      ${j.folder ? `<button class="small" onclick="api('/api/jobs/${j.id}/open',{})">Open folder</button>` : ''}</div>
+      <div class="actions" style="margin-top:0">${j.folder ? `<button class="small" onclick="api('/api/jobs/${j.id}/open',{})">Open folder</button>` : ''}
+      <button class="small ghost" onclick="reportProblem('${j.id}')">Report a problem</button></div></div>
     ${rb}
+    ${j.report ? `<div class="rb">${/https?:\/\//.test(j.report) ? esc(j.report.replace(/https?:\/\/\S+/, '')) + `<a href="${esc(j.report.match(/https?:\/\/\S+/)[0])}" target="_blank" style="color:var(--info)">view</a>` : esc(j.report)}</div>` : ''}
     <div class="tracks">${j.tracks.map(t => trackHtml(j, t)).join('')}</div></div>`;
 }
 
@@ -250,21 +263,37 @@ function toggleLog(key) { openLogs.has(key) ? openLogs.delete(key) : openLogs.ad
 async function answer(jobId, idx, value) { await api(`/api/jobs/${jobId}/tracks/${idx}/answer`, {answer: value}).catch(e => toast(e.message)); refresh(); }
 async function skipTrack(jobId, idx) { await api(`/api/jobs/${jobId}/tracks/${idx}/skip`, {}); refresh(); }
 
-const FIELDS = ['gate_email', 'gate_comment', 'soulseek_username', 'soulseek_password', 'downloads_root', 'min_bitrate', 'add_owned_tracks_to_playlist', 'rekordbox_db_path'];
+const FIELDS = ['gate_email', 'gate_comment', 'soulseek_username', 'soulseek_password', 'downloads_root', 'min_bitrate', 'add_owned_tracks_to_playlist', 'rekordbox_db_path', 'github_token', 'auto_report', 'auto_update'];
+const SECRETS = {soulseek_password: 'soulseek_password_set', github_token: 'github_token_set'};
 function openSettings() {
   const s = state.settings;
   for (const f of FIELDS) {
     const el = $('s_' + f);
     if (el.type === 'checkbox') el.checked = !!s[f];
-    else if (f === 'soulseek_password') { el.value = ''; el.placeholder = s.soulseek_password_set ? '(saved)' : ''; }
+    else if (SECRETS[f]) { el.value = ''; el.placeholder = s[SECRETS[f]] ? '(saved)' : (f === 'github_token' ? 'github_pat_…' : ''); }
     else el.value = s[f] ?? '';
   }
   settingsDlg.showModal();
 }
-async function saveSettings() {
+async function saveSettings(testGithub) {
   const body = {};
   for (const f of FIELDS) { const el = $('s_' + f); body[f] = el.type === 'checkbox' ? el.checked : el.value; }
-  try { await api('/api/settings', body); settingsDlg.close(); toast('Settings saved'); refresh(); } catch (e) { alert(e.message); }
+  try {
+    await api('/api/settings', body);
+    if (testGithub) { const r = await api('/api/github/test', {}); alert(`GitHub connected: ${r.repo}`); }
+    settingsDlg.close(); toast('Settings saved'); refresh();
+  } catch (e) { alert(e.message); }
+}
+async function reportProblem(jobId) {
+  const note = prompt('What went wrong? (optional, this goes in the report)');
+  if (note === null) return;
+  toast('Sending report…');
+  try { const r = await api(`/api/jobs/${jobId}/report`, {note}); toast(r.report); } catch (e) { toast(e.message); }
+  refresh();
+}
+async function updateNow() {
+  toast('Updating…');
+  try { const r = await api('/api/update', {}); toast(r.message); } catch (e) { toast(e.message); }
 }
 
 async function refresh() {

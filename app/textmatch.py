@@ -229,30 +229,42 @@ def candidate_score(sc: TrackName, path: str, length: int | None, sc_seconds: fl
         title = 100 if re.search(rf"\b{re.escape(sc.core_title)}\b", stem_n) else title * 0.6
     artist = max((fuzz.partial_ratio(a, hay) for a in sc.artists), default=60)
     score = 0.6 * title + 0.4 * artist
+    if title >= 90:
+        reasons.append("title matches")
 
     # remix check
     cand_has_version_word = re.search(r"\b(remix|bootleg|flip|rework|vip|refix|mashup|edit)\b", stem_n)
     if sc.remixers:
         rm = max(fuzz.partial_ratio(r, hay) for r in sc.remixers)
         if rm < 85:
-            score -= 35
+            score -= 45
             reasons.append("remixer missing")
     elif cand_has_version_word:
         cand = parse("", stem)
         if cand.remixers:
-            score -= 40
+            score -= 50
             reasons.append("looks like a remix")
 
+    # Length is the strongest sign it's the same version (file names on Soulseek are messy)
     if length and sc_seconds:
         diff = abs(length - sc_seconds)
-        if diff <= 4:
-            score += 8
+        if diff <= 3:
+            score += 15
             reasons.append("length matches")
-        elif diff <= 10:
-            score += 2
-        elif diff > 45:
-            score -= 12
+        elif diff <= 6:
+            score += 10
+            reasons.append("length close")
+        elif diff <= 15:
+            pass
+        elif diff <= 45:
+            score -= 15
             reasons.append(f"length off by {int(diff)}s")
+        else:
+            score -= 30
+            reasons.append(f"length off by {int(diff)}s")
+    if title < 70:  # a different song, whatever else matches
+        score = min(score, 50)
+        reasons.append("title doesn't match")
     return max(0.0, min(100.0, score)), ", ".join(reasons)
 
 

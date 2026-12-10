@@ -5,8 +5,36 @@ import logging
 from pathlib import Path
 
 import mutagen
+from mutagen.easyid3 import EasyID3
+from mutagen.id3 import COMM
 
 log = logging.getLogger(__name__)
+
+
+# MP3s: let the simple tag interface read and write the comment field too
+def _comm_get(id3, key):
+    return [str(t) for frame in id3.getall("COMM") for t in frame.text]
+
+
+def _comm_set(id3, key, value):
+    id3.delall("COMM")
+    id3.add(COMM(encoding=3, lang="eng", desc="", text=list(value)))
+
+
+def _comm_del(id3, key):
+    id3.delall("COMM")
+
+
+EasyID3.RegisterKey("comment", _comm_get, _comm_set, _comm_del)
+
+
+def is_rip(path: Path) -> bool:
+    """True for files this app ripped from the SoundCloud stream (marked in the comment tag)."""
+    try:
+        f = mutagen.File(str(path))
+        return bool(f and f.tags and any("stream rip" in str(v) for v in f.tags.values()))
+    except Exception:
+        return False
 
 
 def info(path: Path) -> dict:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse, urlunparse
@@ -45,7 +46,9 @@ def clean_link(link: str) -> str:
 
 
 def _ydl(extra: dict | None = None) -> yt_dlp.YoutubeDL:
-    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "skip_download": True}
+    # ignore_no_formats_error: DRM (major label) tracks still give us their details instead of an error
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "skip_download": True,
+            "ignore_no_formats_error": True}
     if extra:
         opts.update(extra)
     return yt_dlp.YoutubeDL(opts)
@@ -54,24 +57,30 @@ def _ydl(extra: dict | None = None) -> yt_dlp.YoutubeDL:
 def resolve(link: str) -> tuple[str | None, list[SCTrack]]:
     """Returns (playlist title or None for a single track, tracks)."""
     link = clean_link(link)
+    # process=False: read the track details without picking an audio format. Major-label tracks are
+    # DRM protected and have no usable format, but we still want them (for gates and Soulseek).
     with _ydl({"extract_flat": "in_playlist"}) as ydl:
-        info = ydl.extract_info(link, download=False)
-    if info.get("_type") == "playlist" or info.get("entries"):
-        tracks = []
-        for e in info.get("entries") or []:
-            if not e:
-                continue
+        info = ydl.extract_info(link, download=False, process=False)
+    if info.get("_type") in ("playlist", "multi_video") or info.get("entries"):
+        urls = [e.get("url") or e.get("webpage_url") for e in list(info.get("entries") or []) if e]
+
+        def one(u):
             try:
-                tracks.append(track_from_url(e.get("url") or e.get("webpage_url")))
+                return track_from_url(u)
             except Exception as ex:  # keep going on one bad track
-                log.warning("could not read playlist entry %s: %s", e.get("url"), ex)
+                log.warning("could not read playlist entry %s: %s", u, ex)
+                return None
+        # read several tracks at once (order is kept)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            tracks = [t for t in pool.map(one, [u for u in urls if u]) if t]
         return info.get("title"), tracks
     return None, [track_from_info(info)]
 
 
 def track_from_url(url: str) -> SCTrack:
     with _ydl() as ydl:
-        info = ydl.extract_info(url, download=False)
+        info = ydl.extract_info(url, download=False, process=False)
+    info.setdefault("webpage_url", url)
     return track_from_info(info)
 
 
@@ -84,7 +93,8 @@ def track_from_info(info: dict) -> SCTrack:
         uploader=info.get("uploader") or "",
         duration=info.get("duration"),
         downloadable=any(f.get("format_id") == "download" for f in info.get("formats") or []),
-        artwork_url=info.get("thumbnail") or "",
+        artwork_url=info.get("thumbnail") or next((th.get("url") for th in reversed(info.get("thumbnails") or [])
+                                                   if th.get("url")), ""),
     )
     page = page_details(url)
     if page:
@@ -164,9 +174,9 @@ def download_free(track: SCTrack, dest_dir: Path) -> Path:
 
 
 def rip(track: SCTrack, dest_dir: Path) -> Path:
-    """Last resort: save the streamed audio (about 128-160 kbps)."""
+    """Last resort: save the streamed audio (the stream is about 128-160 kbps) as an MP3."""
     return _download(
         track.url, dest_dir, f"{track.artist} - {track.title}",
-        "bestaudio[acodec^=mp4a]/bestaudio[ext=mp3]/bestaudio",
-        postprocessors=[{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}],
+        "bestaudio[acodec^=mp4a]/bestaudio[ext=mp3]/bestaudio/best",
+        postprocessors=[{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
     )

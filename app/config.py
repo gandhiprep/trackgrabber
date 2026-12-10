@@ -41,6 +41,11 @@ DEFAULTS = {
     "add_owned_tracks_to_playlist": False,
     # Rekordbox
     "rekordbox_db_path": "",       # blank = auto-detect
+    # Problem reports and updates via your private GitHub repo (token stays on this Mac)
+    "github_token": "",
+    "github_repo": "",            # blank = found from the token
+    "auto_report": True,          # send a problem report after runs where something went wrong
+    "auto_update": True,          # get fixes from GitHub when the app starts
     # Internal
     "slskd_api_key": "",
     "slskd_web_port": 5039,
@@ -100,6 +105,7 @@ def _write(data: dict) -> None:
 
 def public_view(settings: dict) -> dict:
     """Settings safe to send to the web page (no passwords or keys)."""
-    out = {k: v for k, v in settings.items() if k not in ("soulseek_password", "slskd_api_key")}
+    out = {k: v for k, v in settings.items() if k not in ("soulseek_password", "slskd_api_key", "github_token")}
     out["soulseek_password_set"] = bool(settings.get("soulseek_password"))
+    out["github_token_set"] = bool(settings.get("github_token"))
     return out

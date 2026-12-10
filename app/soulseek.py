@@ -7,9 +7,11 @@ disconnected while this runs (and vice versa).
 from __future__ import annotations
 
 import logging
+import re
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -54,6 +56,9 @@ class Slskd:
 
     def write_config(self) -> Path:
         s = self.settings
+        # slskd refuses to start if these folders don't exist yet
+        for d in (config.SLSKD_DIR / "incomplete", config.SLSKD_INCOMING, config.SLSKD_DIR / "app"):
+            d.mkdir(parents=True, exist_ok=True)
         cfg = config.SLSKD_DIR / "slskd.yml"
         q = lambda v: '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
         cfg.write_text(f"""# Written by TrackGrabber. Edit settings in the app instead.
@@ -106,7 +111,11 @@ soulseek:
             if not exe:
                 return "slskd is not installed (run setup again)"
             cfg = self.write_config()
-            log_f = open(config.LOG_DIR / "slskd.log", "ab")
+            self._kill_strays(exe)
+            self._mac_prepare(exe)
+            log_path = config.LOG_DIR / "slskd.log"
+            start_at = log_path.stat().st_size if log_path.exists() else 0
+            log_f = open(log_path, "ab")
             self.proc = subprocess.Popen(
                 [str(exe), "--app-dir", str(config.SLSKD_DIR / "app"), "--config", str(cfg), "--no-logo"],
                 stdout=log_f, stderr=subprocess.STDOUT, cwd=str(config.SLSKD_DIR),
@@ -115,9 +124,34 @@ soulseek:
                 if self.running():
                     return "started"
                 if self.proc.poll() is not None:
-                    return "slskd exited, see logs/slskd.log"
+                    tail = log_path.read_bytes()[start_at:].decode(errors="replace").strip().splitlines()[-15:]
+                    log.error("slskd exited (code %s):\n%s", self.proc.returncode, "\n".join(tail))
+                    why = next((l for l in reversed(tail) if re.search(r"error|invalid|fail|denied|in use", l, re.I)), "")
+                    return f"slskd exited: {why.strip()[:200] or 'see logs/slskd.log'}"
                 time.sleep(1)
             return "slskd did not start in time"
+
+    @staticmethod
+    def _mac_prepare(exe: Path) -> None:
+        """macOS: clear the downloaded-file flag and make sure the program is signed (Apple Silicon
+        refuses to run unsigned programs)."""
+        if sys.platform != "darwin":
+            return
+        try:
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(exe.parent)], capture_output=True, timeout=20)
+            if subprocess.run(["codesign", "-v", str(exe)], capture_output=True, timeout=20).returncode != 0:
+                subprocess.run(["codesign", "--force", "--sign", "-", str(exe)], capture_output=True, timeout=60)
+                log.info("slskd: added a local signature")
+        except Exception as ex:
+            log.info("slskd prepare skipped: %s", ex)
+
+    def _kill_strays(self, exe: Path) -> None:
+        """A slskd left over from an earlier run (e.g. the app was force-quit) blocks the port."""
+        try:
+            subprocess.run(["pkill", "-f", str(exe)], capture_output=True, timeout=10)
+            time.sleep(1)
+        except Exception:
+            pass
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:

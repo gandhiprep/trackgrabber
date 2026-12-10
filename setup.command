@@ -37,6 +37,8 @@ rm -rf "$DATA/slskd/bin" && mkdir -p "$DATA/slskd/bin"
 unzip -q -o "$TMPZIP" -d "$DATA/slskd/bin"
 chmod +x "$DATA/slskd/bin/slskd"
 xattr -dr com.apple.quarantine "$DATA/slskd/bin" 2>/dev/null || true
+# Apple Silicon only runs signed programs: give slskd a local (ad-hoc) signature if it lacks one
+codesign --force --sign - "$DATA/slskd/bin/slskd" 2>/dev/null || true
 rm -f "$TMPZIP"
 
 chmod +x start.command

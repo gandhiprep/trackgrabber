@@ -61,6 +61,8 @@ def classify(url: str) -> str:
         return "store"
     if any(h in url.lower() for h in GATE_HOSTS):
         return "gate"
+    if host.endswith("bandcamp.com") and "/track/" in url:
+        return "bandcamp"    # often "name your price": free with 0 entered
     if any(h in host for h in DIRECT_HOSTS):
         return "direct"
     if Path(urlparse(url).path).suffix.lower() in AUDIO_EXT:
@@ -294,6 +296,9 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
         host = urlparse(page.url).netloc
         if "hypeddit.com" in host:
             _hypeddit(ctx, page, settings, say, got, deadline)
+        elif host.endswith("bandcamp.com"):
+            if not _bandcamp(ctx, page, settings, say, got, deadline):
+                return GateResult(None, "Bandcamp: not a free download")
         else:
             _generic(ctx, page, settings, say, got, deadline)
 
@@ -499,6 +504,65 @@ def _click_first(page, pattern: str, say, msg: str) -> bool:
             say(msg)
             return True
     return False
+
+
+BANDCAMP_FORMATS = ("WAV", "AIFF", "FLAC", "ALAC", "MP3 320")
+
+
+def _bandcamp(ctx, page, settings, say, got, deadline) -> bool:
+    """Bandcamp 'name your price' / 'Free Download': enter 0, then pick the best format.
+    Returns False if the track isn't free (so the caller moves on to Soulseek)."""
+    html = page.content()
+    nyp = re.search(r"name your price", html, re.I) or re.search(r'"minimum_price"\s*:\s*0(\.0+)?[,}]', html)
+    free_btn = re.search(r">\s*Free Download\s*<", html, re.I)
+    if not (nyp or free_btn):
+        say("Bandcamp: this track is paid, not name-your-price")
+        return False
+    if not _click_first(page, r"^(free download|buy digital track|buy now)", say, "Bandcamp: opened the download box"):
+        for sel in ("button.download-link.buy-link", ".download-link.buy-link"):
+            for el in _visible(page.locator(sel)):
+                if _click(el):
+                    say("Bandcamp: opened the download box")
+                    break
+    page.wait_for_timeout(1500)
+    for el in _visible(page.locator("#userPrice, input[name=userPrice], input.display-price")):
+        try:
+            el.fill("0")
+            say("Bandcamp: entered price 0")
+        except Exception:
+            pass
+    page.wait_for_timeout(800)
+    for sel in ("a.download-panel-free-download-link", "text=/download to your computer/i"):
+        for el in _visible(page.locator(sel)):
+            if _click(el):
+                say("Bandcamp: chose 'download to your computer'")
+                break
+    page.wait_for_timeout(2500)
+    # Some free downloads need an email (Bandcamp then emails the link, which we can't open)
+    if _visible(page.locator("#fan_email_address, input[name=email-address], #fan_email")) and "/download" not in page.url:
+        say("Bandcamp wants an email address and sends the link by email: skipping")
+        return False
+    # Download page: pick the best format, then click Download when it's ready
+    while time.time() < deadline and "dl" not in got and "bytes" not in got:
+        dl_page = next((p for p in reversed(ctx.pages) if "/download" in p.url), page)
+        for el in _visible(dl_page.locator(".item-format, .format-type, button:has-text('MP3 320')")):
+            _click(el)
+            dl_page.wait_for_timeout(600)
+            for fmt in BANDCAMP_FORMATS:
+                opts = [o for o in _visible(dl_page.locator("li, .formats-container *"))
+                        if (o.inner_text() or "").strip().upper().startswith(fmt)]
+                if opts and _click(opts[0]):
+                    say(f"Bandcamp: format {fmt}")
+                    break
+            break
+        for el in _visible(dl_page.locator("a.item-button, a:has-text('Download')")):
+            href = el.get_attribute("href") or ""
+            if href.startswith("http") and _click(el):
+                say("Bandcamp: downloading")
+                dl_page.wait_for_timeout(5000)
+                break
+        dl_page.wait_for_timeout(2000)
+    return True
 
 
 def _hypeddit(ctx, page, settings, say, got, deadline) -> None:

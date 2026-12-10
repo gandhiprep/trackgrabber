@@ -1,8 +1,11 @@
 """Local web app: http://localhost:8484 (only reachable from this Mac)."""
 from __future__ import annotations
 
+import atexit
 import logging
 import os
+import signal
+from contextlib import asynccontextmanager
 import subprocess
 import sys
 import threading
@@ -27,7 +30,14 @@ logging.basicConfig(
 logging.getLogger("pyrekordbox").setLevel(logging.ERROR)
 log = logging.getLogger("trackgrabber")
 
-app = FastAPI(title="TrackGrabber")
+@asynccontextmanager
+async def lifespan(_app):
+    _startup()
+    yield
+    soulseek.SLSKD.stop()
+
+
+app = FastAPI(title="TrackGrabber", lifespan=lifespan)
 
 
 class NewJob(BaseModel):
@@ -50,7 +60,6 @@ class Note(BaseModel):
 UPDATE: dict = {}
 
 
-@app.on_event("startup")
 def _startup() -> None:
     def warm():
         s = config.load()
@@ -59,11 +68,6 @@ def _startup() -> None:
         rekordbox.LIBRARY.load(s)
         UPDATE.update(updater.check(s))
     threading.Thread(target=warm, daemon=True).start()
-
-
-@app.on_event("shutdown")
-def _shutdown() -> None:
-    soulseek.SLSKD.stop()
 
 
 @app.get("/")
@@ -221,6 +225,13 @@ def library_reload():
 
 def run() -> None:
     import uvicorn
+    # Closing the Terminal window (SIGHUP) or quitting: don't leave the Soulseek client running
+    atexit.register(soulseek.SLSKD.stop)
+
+    def _hangup(*_):
+        soulseek.SLSKD.stop()
+        os._exit(0)
+    signal.signal(signal.SIGHUP, _hangup)
     port = int(config.load()["app_port"])
     if not os.environ.pop("TRACKGRABBER_NO_OPEN", None):
         threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{port}")).start()

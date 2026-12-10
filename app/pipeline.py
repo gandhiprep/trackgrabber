@@ -149,10 +149,14 @@ class Manager:
                 p = gates.direct_download(tj.sc.purchase_url, tmp, base)
                 if p is None:
                     kind = "gate"
-            if kind in ("gate", "unknown") and p is None:
-                res = gates.run_gate(tj.sc.purchase_url, tmp, base, settings, tj.say)
-                tj.say(res.note)
-                p = res.path
+            if kind in ("gate", "unknown", "bandcamp") and p is None:
+                try:
+                    res = gates.run_gate(tj.sc.purchase_url, tmp, base, settings, tj.say)
+                    tj.say(res.note)
+                    p = res.path
+                except Exception as ex:  # a broken gate site must not stop the track: on to Soulseek
+                    log.warning("gate error for %s: %s", tj.sc.purchase_url, ex)
+                    tj.say(f"Gate error: {str(ex).splitlines()[0][:160]}")
             if kind == "store":
                 tj.say("Link goes to a store / streaming page, not a free file")
             if kind == "dead":

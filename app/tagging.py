@@ -6,7 +6,7 @@ from pathlib import Path
 
 import mutagen
 from mutagen.easyid3 import EasyID3
-from mutagen.id3 import COMM
+from mutagen.id3 import COMM, ID3, TIT2, TPE1
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +26,31 @@ def _comm_del(id3, key):
 
 
 EasyID3.RegisterKey("comment", _comm_get, _comm_set, _comm_del)
+
+
+def _ensure_id3_chunk(path: Path, artist: str, title: str, comment: str) -> None:
+    """WAV/AIFF keep their tags in an ID3 chunk, which the simple interface can't write."""
+    try:
+        f = mutagen.File(str(path))
+        if f is None:
+            return
+        if f.tags is None:
+            f.add_tags()
+        tags: ID3 = f.tags
+        changed = False
+        if artist and not tags.getall("TPE1"):
+            tags.add(TPE1(encoding=3, text=[artist]))
+            changed = True
+        if title and not tags.getall("TIT2"):
+            tags.add(TIT2(encoding=3, text=[title]))
+            changed = True
+        if comment and not tags.getall("COMM"):
+            tags.add(COMM(encoding=3, lang="eng", desc="", text=[comment]))
+            changed = True
+        if changed:
+            f.save()
+    except Exception as ex:  # tagging is nice-to-have
+        log.info("tagging skipped for %s: %s", path, ex)
 
 
 def is_rip(path: Path) -> bool:
@@ -55,6 +80,8 @@ def info(path: Path) -> dict:
 
 def ensure_tags(path: Path, artist: str, title: str, comment: str = "") -> None:
     """Only fills tags that are empty; never overwrites what the file already says."""
+    if path.suffix.lower() in (".wav", ".aiff", ".aif"):
+        return _ensure_id3_chunk(path, artist, title, comment)
     try:
         f = mutagen.File(str(path), easy=True)
         if f is None:

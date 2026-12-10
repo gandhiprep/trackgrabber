@@ -21,11 +21,11 @@ Files go to `~/Downloads/<playlist name>/`.
    xattr -dr com.apple.quarantine ~/Downloads/TrackGrabber && bash ~/Downloads/TrackGrabber/setup.command
    ```
 
-   It installs everything into the folder and into `~/Library/Application Support/TrackGrabber`. It takes a few minutes. After that, double-clicking `start.command` works normally. If macOS ever blocks a file again, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+   It installs everything into the folder and into `~/Library/Application Support/TrackGrabber`. It takes a few minutes. Setup also creates a **TrackGrabber** app in the Applications folder inside your home folder. Open it from Spotlight (Cmd+Space, type TrackGrabber) or drag it to the Dock. If macOS ever blocks a file again, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
 
 ## Use
 
-1. Double-click **`start.command`**. Your browser opens at http://localhost:8484. Keep the Terminal window open while you use it.
+1. Open the **TrackGrabber** app (or, in Terminal: `bash ~/Downloads/TrackGrabber/start.command`). Your browser opens at http://localhost:8484. Keep the Terminal window open while you use it.
 2. First time only, open **Settings**:
    - Enter your **Soulseek username and password**. Quit Soulseek QT while TrackGrabber runs, because one account can only be online once.
    - Enter the **email for gates** (some download gates ask for one).

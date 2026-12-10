@@ -40,5 +40,18 @@ xattr -dr com.apple.quarantine "$DATA/slskd/bin" 2>/dev/null || true
 rm -f "$TMPZIP"
 
 chmod +x start.command
+
+# A small TrackGrabber app in ~/Applications. It's built on this Mac, so macOS opens it with a
+# normal double-click (unlike downloaded scripts). It opens Terminal and runs start.command.
+APP="$HOME/Applications/TrackGrabber.app"
+mkdir -p "$HOME/Applications"
+rm -rf "$APP"
+osacompile -o "$APP" \
+  -e 'tell application "Terminal"' \
+  -e 'activate' \
+  -e "do script \"bash \" & quoted form of \"$(pwd)/start.command\"" \
+  -e 'end tell' || echo "(Couldn't make the app. Start it from Terminal: bash $(pwd)/start.command)"
 echo
-echo "All set. Double-click start.command to open TrackGrabber."
+echo "All set. Open TrackGrabber from Spotlight (Cmd+Space, type TrackGrabber)"
+echo "or from the Applications folder in your home folder. Drag it to the Dock to keep it handy."
+[ -d "$APP" ] && open -R "$APP" || true

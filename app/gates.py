@@ -304,6 +304,8 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
                 return GateResult(None, "Bandcamp: not a free download")
         else:
             _generic(ctx, page, settings, say, got, deadline)
+        if settings.get("_said_email") and "dl" not in got and "bytes" not in got:
+            return GateResult(None, "Gate needs an email address (Settings > Email for gates)")
 
         while "dl" not in got and "bytes" not in got and time.time() < deadline:
             for p in list(ctx.pages):
@@ -394,6 +396,28 @@ def _click(el) -> bool:
             return False
 
 
+def _needs_human(page, settings: dict, say) -> bool:
+    """Things only Jai can do. Returns True when the gate should give up now."""
+    if not settings.get("gate_email") and not settings.get("_said_email"):
+        try:
+            if _visible(page.locator("input[type=email], input[name*=email i]:not([name$=name i])")):
+                settings["_said_email"] = True
+                say("This gate asks for an email address: add one in Settings > Email for gates")
+                return True
+        except Exception:
+            pass
+    if not settings.get("_said_captcha"):
+        try:
+            boxes = [f for f in page.frames if "recaptcha" in f.url and "anchor" in f.url and "invisible" not in f.url]
+            if any(f.frame_element().is_visible() for f in boxes):
+                settings["_said_captcha"] = True
+                say("This gate has an 'I'm not a robot' check: tick it in the TrackGrabber browser window "
+                    "(otherwise it moves on to Soulseek)")
+        except Exception:
+            pass
+    return False
+
+
 def _fill_forms(scope, settings: dict, say) -> bool:
     """Email, name, comment and consent boxes. Returns True if anything was filled."""
     email = settings.get("gate_email") or ""
@@ -416,7 +440,9 @@ def _fill_forms(scope, settings: dict, say) -> bool:
             except Exception:
                 pass
 
-    fill("input[type=email], input[name*=email i], input[id*=email i], input[placeholder*=email i]", email, "email")
+    # (not 'email_name' style fields: those want a name)
+    fill("input[type=email], input[name*=email i]:not([name$=name i]), input[id*=email i]:not([id$=name i]), "
+         "input[placeholder*=email i]", email, "email")
     fill("input[name*=name i]:not([type=email]):not([type=hidden]):not([name*=user i]), "
          "input[placeholder='Name' i], input[placeholder*='your name' i], input[id*=name i][type=text]", name, "name")
     fill("textarea, input[name*=comment i], input[id*=comment i], input[class*=comment i], input[placeholder*=comment i]",
@@ -596,13 +622,32 @@ def _hypeddit(ctx, page, settings, say, got, deadline) -> None:
         page.wait_for_timeout(1800)
 
     seen_buttons: set[str] = set()
+    clicks: dict[str, int] = {}
     stuck_rounds = 0
     while "dl" not in got and "bytes" not in got and time.time() < deadline:
         slide = page.locator(".fangate-slider-content.current-slide").first
         scope = slide if slide.count() else page
         progressed = False
+        if _needs_human(page, settings, say):
+            return
 
         _fill_forms(scope, settings, say)
+
+        # A step's own submit button ("Share email address", "Continue", ...), up to 3 tries each
+        for btn in _visible(scope.locator("[id$=_next], .email_to_downloads, button[type=submit], "
+                                          "button:has-text('Share email'), button:has-text('Continue'), "
+                                          "button:has-text('Submit')")):
+            try:
+                key = "submit:" + (btn.get_attribute("id") or btn.inner_text() or "")
+            except Exception:
+                continue
+            if clicks.get(key, 0) >= 3:
+                continue
+            clicks[key] = clicks.get(key, 0) + 1
+            if _click(btn):
+                say(f"Clicked '{(btn.inner_text() or 'Next').strip()[:40]}'")
+                progressed = True
+                page.wait_for_timeout(1500)
 
         # Every social action button not done yet (they carry class 'undone')
         for btn in _visible(scope.locator("a.undone, button.undone")):
@@ -805,6 +850,8 @@ def _generic(ctx, page, settings, say, got, deadline) -> None:
     idle = 0
     while "dl" not in got and "bytes" not in got and time.time() < deadline:
         progressed = False
+        if _needs_human(page, settings, say):
+            return
         if _approve_oauth(page, say):  # gate redirected this tab to SoundCloud / Spotify approval
             page.wait_for_timeout(3000)
             continue

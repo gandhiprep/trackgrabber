@@ -255,13 +255,33 @@ function jobHtml(j) {
 function render() {
   if (!state) return;
   $('pills').innerHTML = pills(state);
-  // don't redraw while someone is mid-click inside a review table
+  // Don't redraw the list while the pointer is on a question box or a button is being pressed:
+  // a redraw between mouse-down and mouse-up swallows the click.
+  if (pressing || document.querySelector('.review:hover, .review :focus')) return;
   $('jobs').innerHTML = state.jobs.length ? state.jobs.map(jobHtml).join('') : '<div class="empty">Paste a SoundCloud link above to start.</div>';
 }
 
 function toggleLog(key) { openLogs.has(key) ? openLogs.delete(key) : openLogs.add(key); render(); }
-async function answer(jobId, idx, value) { await api(`/api/jobs/${jobId}/tracks/${idx}/answer`, {answer: value}).catch(e => toast(e.message)); refresh(); }
-async function skipTrack(jobId, idx) { await api(`/api/jobs/${jobId}/tracks/${idx}/skip`, {}); refresh(); }
+let pressing = false;
+document.addEventListener('pointerdown', () => { pressing = true; });
+document.addEventListener('pointerup', () => setTimeout(() => { pressing = false; }, 300));
+function markSent() {
+  // Show at once that the click registered: grey out the box's buttons and label the one pressed
+  const b = event && event.target && event.target.closest('button');
+  const box = b && b.closest('.review');
+  if (box) box.querySelectorAll('button').forEach(x => { x.disabled = true; });
+  if (b) b.textContent = 'Sent ✓';
+}
+async function answer(jobId, idx, value) {
+  markSent();
+  await api(`/api/jobs/${jobId}/tracks/${idx}/answer`, {answer: value}).catch(e => toast(e.message));
+  pressing = false; refresh();
+}
+async function skipTrack(jobId, idx) {
+  markSent();
+  await api(`/api/jobs/${jobId}/tracks/${idx}/skip`, {}).catch(e => toast(e.message));
+  pressing = false; refresh();
+}
 
 const FIELDS = ['gate_email', 'gate_comment', 'soulseek_username', 'soulseek_password', 'downloads_root', 'min_bitrate', 'add_owned_tracks_to_playlist', 'rekordbox_db_path', 'github_token', 'auto_report', 'auto_update'];
 const SECRETS = {soulseek_password: 'soulseek_password_set', github_token: 'github_token_set'};

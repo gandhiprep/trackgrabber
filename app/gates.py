@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import shutil
+import subprocess
 import threading
 import time
 from concurrent.futures import Future
@@ -150,9 +151,35 @@ class BrowserWorker:
                 log.exception("browser task failed")
                 fut.set_exception(ex)
 
+    def close(self) -> None:
+        """Close the app-controlled window so a plain Chrome can use the same profile."""
+        def _close(ctx):
+            ctx.close()
+            return True
+        if self._ctx is not None:
+            try:
+                self.run(_close, timeout=600)  # waits for a running gate to finish first
+            except Exception:
+                log.exception("could not close browser window")
+
     def _context(self):
         if self._ctx is not None:
             return self._ctx  # the 'close' handler below resets it if you close the window
+        # The Connect-accounts window uses the same profile: wait for it to be closed.
+        # On a Mac, closing the last window doesn't quit Chrome, so after 3 minutes quit it ourselves
+        # (Chrome saves its logins when asked to quit).
+        waited = 0
+        while login_window_open() and waited < 180:
+            if waited == 0:
+                log.info("Waiting for the Connect accounts window to be closed")
+            time.sleep(3)
+            waited += 3
+        if login_window_open():
+            _login_proc.terminate()
+            try:
+                _login_proc.wait(15)
+            except Exception:
+                _login_proc.kill()
         from playwright.sync_api import sync_playwright
         if self._pw is None:
             self._pw = sync_playwright().start()
@@ -172,7 +199,35 @@ BROWSER = BrowserWorker()
 
 # ------------------------------------------------------------------ account logins
 
+CHROME_APP = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+_login_proc: subprocess.Popen | None = None
+
+
+def login_window_open() -> bool:
+    return _login_proc is not None and _login_proc.poll() is None
+
+
 def open_login_pages() -> None:
+    """Open a normal (not app-controlled) Chrome on the app's profile so you can log in by hand.
+
+    Sites like SoundCloud block logins in a browser that is being remote-controlled, so the login
+    happens in plain Chrome; the downloader reuses the saved cookies afterwards.
+    """
+    global _login_proc
+    if login_window_open():
+        return
+    if Path(CHROME_APP).exists():
+        BROWSER.close()
+        config.BROWSER_PROFILE.mkdir(parents=True, exist_ok=True)
+        _login_proc = subprocess.Popen(
+            [CHROME_APP, f"--user-data-dir={config.BROWSER_PROFILE}", "--no-first-run",
+             "--no-default-browser-check", "--new-window",
+             # same cookie encryption the downloader's window uses, so it can read these logins
+             "--use-mock-keychain", *LOGIN_PAGES],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+
+    # Google Chrome isn't installed: fall back to the app's own browser window.
     def _open(ctx):
         for url in LOGIN_PAGES:
             p = ctx.new_page()

@@ -29,7 +29,7 @@ Files go to `~/Downloads/<playlist name>/`.
 2. First time only, open **Settings**:
    - Enter your **Soulseek username and password**. Quit Soulseek QT while TrackGrabber runs, because one account can only be online once.
    - Enter the **email for gates** (some download gates ask for one).
-   - Click **Connect accounts** and log in to SoundCloud and Spotify in the window that opens (Instagram is never logged into; those steps are just opened and closed), then close it. Download gates reuse those logins.
+   - Click **Connect accounts** and log in to SoundCloud and Spotify in the Chrome window that opens, then quit that window with Cmd+Q. (Logging in from your usual browser doesn't count, because this window keeps its own logins. Instagram is never logged into: those steps are just opened and closed.) Download gates reuse those logins.
 3. Paste a link, check the playlist name, and click **Grab**. Tracks marked **Needs you** have a question waiting.
 
 ## Good to know

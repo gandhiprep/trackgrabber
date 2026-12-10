@@ -64,3 +64,11 @@ def test_quality_tiers():
     assert quality_tier("mp3", 128, None, 128) == 5
     assert quality_tier("mp3", 96, None, 128) is None
     assert quality_tier("ogg", 320, None, 128) is None
+
+
+def test_dash_separated_version():
+    n = parse("Drake -Rihanna", "Take - Care- Moojo - Edit")
+    assert n.core_title == "take care" and n.remixers == ["moojo"]
+    assert parse("Enya", "Orinoco Flow - Nhii Remix").remixers == ["nhii"]
+    good, _ = candidate_score(n, "@@a\\Moojo - Take Care (Edit).mp3", 291, 290)
+    assert good >= 88

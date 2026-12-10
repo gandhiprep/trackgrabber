@@ -291,9 +291,12 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
     page = ctx.new_page()
     try:
         say(f"Opening gate: {urlparse(url).netloc}")
-        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(2500)
         host = urlparse(page.url).netloc
+        gone = _gone_reason(page, resp)
+        if gone:
+            return GateResult(None, f"Download page is gone ({gone}): moving on")
         if "hypeddit.com" in host:
             _hypeddit(ctx, page, settings, say, got, deadline)
         elif host.endswith("bandcamp.com"):
@@ -504,6 +507,23 @@ def _click_first(page, pattern: str, say, msg: str) -> bool:
             say(msg)
             return True
     return False
+
+
+# Careful: live gates sometimes say "not available on SoundCloud anymore" and still work
+GONE_RX = re.compile(r"can.t find the (track|page|file)|has been (removed|deleted|taken down)|no longer exists"
+                     r"|page (was )?not found|this (link|gate|download) (has )?expired|404 not found", re.I)
+
+
+def _gone_reason(page, resp) -> str:
+    """The gate page says the track was removed, or the link is dead."""
+    try:
+        if resp is not None and resp.status in (404, 410):
+            return f"HTTP {resp.status}"
+        text = page.locator("body").inner_text(timeout=3000)[:4000]
+        m = GONE_RX.search(text)
+        return m.group(0) if m else ""
+    except Exception:
+        return ""
 
 
 BANDCAMP_FORMATS = ("WAV", "AIFF", "FLAC", "ALAC", "MP3 320")

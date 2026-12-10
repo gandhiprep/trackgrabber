@@ -141,11 +141,24 @@ def split_artists(s: str) -> list[str]:
     return [norm(a) for a in ARTIST_SPLIT_RE.split(s or "") if norm(a)]
 
 
+BARE_VERSION_RX = re.compile(r"^(edit|remix|bootleg|flip|rework|refix|vip|mashup|re-?edit|extended|extended mix)$", re.I)
+
+
+def _dash_versions(title: str) -> str:
+    """'Take - Care- Moojo - Edit' -> 'Take Care (Moojo Edit)'; 'Song - Edit' -> 'Song (Edit)'."""
+    segs = [s.strip() for s in re.split(r"\s+-\s*|\s*-\s+", title) if s.strip()]
+    if len(segs) >= 2 and BARE_VERSION_RX.match(segs[-1]):
+        if len(segs) >= 3:
+            return f"{' '.join(segs[:-2])} ({segs[-2]} {segs[-1]})"
+        return f"{segs[0]} ({segs[1]})"
+    return title
+
+
 def parse(artist: str, title: str) -> TrackName:
     """Build a TrackName from a known artist field and a title field (library / tags)."""
     title = title or ""
     feats = [f.strip() for f in FEAT_RE.findall(title)]
-    title_nofeat = FEAT_RE.sub(" ", title)
+    title_nofeat = _dash_versions(FEAT_RE.sub(" ", title))
     base, versions = _split_versions(title_nofeat)
     remixers, labels = [], []
     for v in versions:

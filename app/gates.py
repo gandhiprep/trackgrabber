@@ -307,6 +307,8 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
         if settings.get("_said_email") and "dl" not in got and "bytes" not in got:
             return GateResult(None, "Gate needs a working email address (Settings > Email for gates)")
 
+        if "stop" in got:  # the handler gave up: one last look for a file a slow window may still hand over
+            deadline = min(deadline, time.time() + 5)
         while "dl" not in got and "bytes" not in got and time.time() < deadline:
             for p in list(ctx.pages):
                 if p not in pages_before:
@@ -324,7 +326,8 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
             out.write_bytes(body)
         else:
             rep = save_gate_report(page, urlparse(url).netloc)
-            return GateResult(None, "gate did not give a file in time" + (f" (report: {rep})" if rep else ""))
+            why = got.get("stop") or "gate did not give a file in time"
+            return GateResult(None, why + (f" (report: {rep})" if rep else ""))
         ext = out.suffix.lower()
         if ext == ".zip":
             out = _extract_audio_from_zip(out, dest_dir, basename) or out
@@ -621,6 +624,29 @@ def _bandcamp(ctx, page, settings, say, got, deadline) -> bool:
     return True
 
 
+def _active_slide(page):
+    """The Hypeddit step actually on screen. Hypeddit leaves 'current-slide' on the email step after it
+    slides away to the left, so go by position: the slide whose box sits inside the viewport."""
+    try:
+        width = (page.viewport_size or {}).get("width") or page.evaluate("innerWidth")
+        best = None
+        for el in page.locator(".fangate-slider-content").all():
+            if not el.is_visible():
+                continue
+            cls = el.get_attribute("class") or ""
+            box = el.bounding_box()
+            if not box or box["x"] + box["width"] <= 5 or box["x"] >= width - 5 or "move-left" in cls:
+                continue
+            if best is None or "current-slide" in cls:
+                best = el
+        if best is not None:
+            return best
+        cur = page.locator(".fangate-slider-content.current-slide").first
+        return cur if cur.count() else page
+    except Exception:
+        return page
+
+
 def _hypeddit(ctx, page, settings, say, got, deadline) -> None:
     for sel in (".js-cookie-consent-agree", "#onetrust-accept-btn-handler"):
         for el in _visible(page.locator(sel)):
@@ -635,8 +661,7 @@ def _hypeddit(ctx, page, settings, say, got, deadline) -> None:
     clicks: dict[str, int] = {}
     stuck_rounds = 0
     while "dl" not in got and "bytes" not in got and time.time() < deadline:
-        slide = page.locator(".fangate-slider-content.current-slide").first
-        scope = slide if slide.count() else page
+        scope = _active_slide(page)
         progressed = False
         if _needs_human(page, settings, say):
             return
@@ -696,8 +721,12 @@ def _hypeddit(ctx, page, settings, say, got, deadline) -> None:
                 progressed = True
                 page.wait_for_timeout(1500)
 
-        final = _visible(page.locator("#gateDownloadButton"))
+        final = _visible(scope.locator("#gateDownloadButton"))
         if final:
+            finals = clicks["final"] = clicks.get("final", 0) + 1
+            if finals > 5:
+                got["stop"] = "the gate never released the file (often a 'not a robot' check or a login it wants)"
+                return
             say("Clicking final Download")
             try:
                 with ctx.expect_page(timeout=5000) as pinfo:
@@ -718,8 +747,9 @@ def _hypeddit(ctx, page, settings, say, got, deadline) -> None:
             page.wait_for_timeout(1500)
 
         stuck_rounds = 0 if progressed else stuck_rounds + 1
-        if stuck_rounds == 6:
-            say("Gate looks stuck: you can finish it in the open browser window")
+        if stuck_rounds >= 10:
+            got["stop"] = "gate is stuck"
+            return
         page.wait_for_timeout(1000)
 
 
@@ -951,8 +981,9 @@ def _generic(ctx, page, settings, say, got, deadline) -> None:
                 return
             break  # page probably changed: look again
         idle = 0 if progressed else idle + 1
-        if idle == 5:
-            say("Gate looks stuck: you can finish it in the open browser window")
+        if idle >= 8:
+            got["stop"] = "gate is stuck"
+            return
         page.wait_for_timeout(1500)
 
 

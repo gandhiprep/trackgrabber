@@ -62,7 +62,8 @@ def problems(job: Job) -> list[dict]:
             kinds.append("not found")
         if t.status == DONE and "rip" in t.source.lower():
             kinds.append("ripped")
-        if "Opening gate" in text and not t.source.startswith("Free download"):
+        # A gate that failed only matters when Soulseek and the rip couldn't make up for it
+        if "Opening gate" in text and t.status == FAILED:
             kinds.append("gate")
         if "Error:" in text:
             kinds.append("error")
@@ -191,7 +192,9 @@ def submit(job: Job, note: str = "", force: bool = False) -> str:
     """Write up a run. Returns a short message for the page."""
     settings = config.load()
     probs = problems(job)
-    if not probs and not force:
+    # Rips are listed for context, but on their own they're not worth a report: the track was still got
+    serious = [p for p in probs if set(p["kind"]) - {"ripped"}]
+    if not serious and not force:
         return ""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     folder = REPORT_DIR / f"{stamp}-{job.id}"

@@ -2,6 +2,8 @@
 # TrackGrabber setup: double-click this once (and again any time to update everything).
 set -euo pipefail
 cd "$(dirname "$0")"
+# Clear macOS's "downloaded from the internet" flag so start.command opens with a double-click later.
+xattr -dr com.apple.quarantine . 2>/dev/null || true
 DATA="$HOME/Library/Application Support/TrackGrabber"
 mkdir -p "$DATA/slskd/bin"
 

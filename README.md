@@ -5,7 +5,7 @@ Paste a SoundCloud track or playlist link. TrackGrabber gets every song you don'
 For each track it:
 
 1. **Checks your Rekordbox library.** If you already have it, it skips it. A different remix counts as a new song; an extended or radio edit of the same version doesn't. If it isn't sure, it asks you.
-2. **Tries SoundCloud's own free download** or the **Buy / Free Download link**. For Hypeddit-style gates it clicks through the steps: SoundCloud follow, like and repost are actually done, and Instagram or Spotify links are opened and closed.
+2. **Tries SoundCloud's own free download** or the **Buy / Free Download link**. For download gates (Hypeddit, Pumpyoursound, Gaterush, Downloadgater and similar) it clicks through the steps: SoundCloud follow, like and repost are actually done, and Instagram, YouTube and Spotify-style steps are just opened and closed (no login).
 3. **Searches Soulseek** several ways (artist + title + remixer, title + remixer, artist + title, title only). It prefers WAV/AIFF, then FLAC, then 320 MP3, and goes down to 128 kbps only if nothing better matches. When it isn't sure which file is right, it shows you a shortlist next to the SoundCloud version.
 4. **Last resort:** saves the SoundCloud stream (marked "low quality" in the Rekordbox comment).
 5. **Adds the new tracks to the Rekordbox playlist** (made if it doesn't exist, added to if it does). Rekordbox must be closed for this step; the app waits and tells you. Your library is backed up first.
@@ -15,7 +15,13 @@ Files go to `~/Downloads/<playlist name>/`.
 ## Install (once)
 
 1. Download this repo: green **Code** button → **Download ZIP**, then unzip it somewhere like `~/Applications/TrackGrabber`. Or use `git clone`.
-2. Double-click **`setup.command`**. If macOS blocks it, right-click → **Open** → **Open**. It installs everything into the folder and into `~/Library/Application Support/TrackGrabber`. It takes a few minutes.
+2. macOS blocks double-clicking scripts downloaded from the internet ("Apple could not verify…"). Run setup from **Terminal** instead (Applications → Utilities → Terminal), pasting this one line (it assumes the folder is in Downloads):
+
+   ```bash
+   xattr -dr com.apple.quarantine ~/Downloads/TrackGrabber && bash ~/Downloads/TrackGrabber/setup.command
+   ```
+
+   It installs everything into the folder and into `~/Library/Application Support/TrackGrabber`. It takes a few minutes. After that, double-clicking `start.command` works normally. If macOS ever blocks a file again, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
 
 ## Use
 
@@ -23,7 +29,7 @@ Files go to `~/Downloads/<playlist name>/`.
 2. First time only, open **Settings**:
    - Enter your **Soulseek username and password**. Quit Soulseek QT while TrackGrabber runs, because one account can only be online once.
    - Enter the **email for gates** (some download gates ask for one).
-   - Click **Connect accounts** and log in to SoundCloud, Spotify and Instagram in the window that opens, then close it. Download gates reuse those logins.
+   - Click **Connect accounts** and log in to SoundCloud and Spotify in the window that opens (Instagram is never logged into; those steps are just opened and closed), then close it. Download gates reuse those logins.
 3. Paste a link, check the playlist name, and click **Grab**. Tracks marked **Needs you** have a question waiting.
 
 ## Good to know

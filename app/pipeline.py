@@ -144,6 +144,8 @@ class Manager:
                 p = res.path
             if kind == "store":
                 tj.say("Link goes to a store / streaming page, not a free file")
+            if kind == "dead":
+                tj.say("That download site has shut down")
             if p:
                 return self._finish(job, tj, p, f"Free download ({label})")
 

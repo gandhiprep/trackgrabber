@@ -1,6 +1,6 @@
 """Clicking through 'free download' gates (Hypeddit and similar) in a real, visible browser.
 
-The browser uses its own saved profile, so after you log in to SoundCloud / Spotify / Instagram
+The browser uses its own saved profile, so after you log in to SoundCloud / Spotify
 once (Settings > Connect accounts) every gate reuses those logins.
 
 Playwright's sync API must stay on one thread, so all browser work runs on a single worker thread.
@@ -31,16 +31,21 @@ PAID_STORES = ("beatport.com", "traxsource.com", "junodownload.com", "itunes.app
                "youtube.com", "youtu.be", "fanlink.tv", "fanlink.to", "lnk.to", "ffm.to", "linktr.ee",
                "song.link", "odesli.co", "orcd.co", "distrokid.com", "smarturl.it", "found.ee", "push.fm",
                "instagram.com", "tiktok.com", "twitter.com", "x.com", "facebook.com")
-GATE_HOSTS = ("hypeddit.com", "toneden.io", "hive.co", "gate.fm", "unlockthis.net", "edmdl.com",
-              "fanlink.to/free", "hitsdistrict.com", "theartistunion.com", "artistunion", "musicdl",
-              "freedl", "download-gate", "dlgate", "pushpin", "smartgate")
+# Gate sites seen on real SoundCloud free downloads (survey of 361 tracks, Dec 2026):
+# hypeddit 45%, droploud 11%, pumpyoursound 8%, gaterush, downloadgater, premierely, fangate, ...
+GATE_HOSTS = ("hypeddit.com", "droploud.com", "pumpyoursound.com", "gaterush.me", "downloadgater.com",
+              "premierely.io", "fangate.eu", "theartistunion.com", "pl8list.com", "linksr.io", "supportify",
+              "valorizd", "gate.poolmedia", "dnbspread", "hive.co", "gate.fm", "unlockthis.net", "edmdl.com",
+              "freedl", "download-gate", "dlgate", "smartgate", "payhip.com")
+DEAD_HOSTS = ("toneden.io",)                       # shut down
+PAID_ONLY = ("hitsdistrict.com/access",)           # membership pools
 DIRECT_HOSTS = ("dropbox.com", "dropboxusercontent.com", "drive.google.com", "wetransfer.com", "we.tl",
                 "mediafire.com", "mega.nz", "box.com", "onedrive.live.com", "1drv.ms")
 
+# Instagram is never logged into: its steps are just opened and closed.
 LOGIN_PAGES = [
     "https://soundcloud.com/signin",
     "https://accounts.spotify.com/login",
-    "https://www.instagram.com/accounts/login/",
 ]
 
 
@@ -49,6 +54,10 @@ def classify(url: str) -> str:
     if not url:
         return "none"
     host = urlparse(url).netloc.lower()
+    if any(h in host for h in DEAD_HOSTS):
+        return "dead"
+    if any(h in url.lower() for h in PAID_ONLY):
+        return "store"
     if any(h in url.lower() for h in GATE_HOSTS):
         return "gate"
     if any(h in host for h in DIRECT_HOSTS):
@@ -229,7 +238,8 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
             out = _unique(dest_dir / f"{basename}{Path(name).suffix.lower() or '.mp3'}")
             out.write_bytes(body)
         else:
-            return GateResult(None, "gate did not give a file in time")
+            rep = save_gate_report(page, urlparse(url).netloc)
+            return GateResult(None, "gate did not give a file in time" + (f" (report: {rep})" if rep else ""))
         ext = out.suffix.lower()
         if ext == ".zip":
             out = _extract_audio_from_zip(out, dest_dir, basename) or out
@@ -301,28 +311,44 @@ def _click(el) -> bool:
             return False
 
 
-def _fill_forms(scope, settings: dict, say) -> None:
+def _fill_forms(scope, settings: dict, say) -> bool:
+    """Email, name, comment and consent boxes. Returns True if anything was filled."""
     email = settings.get("gate_email") or ""
-    for el in _visible(scope.locator("input[type=email], input[name*=email i], input[placeholder*=email i]")):
-        try:
-            if email and not el.input_value():
-                el.fill(email)
-                say("Filled email")
-        except Exception:
-            pass
-    for el in _visible(scope.locator("textarea, input[name*=comment i], input[placeholder*=comment i]")):
-        try:
-            if not el.input_value():
-                el.fill(settings.get("gate_comment") or "🔥🔥🔥")
-                say("Wrote comment")
-        except Exception:
-            pass
+    name = settings.get("gate_name") or (email.split("@")[0] if email else "DJ")
+    did = False
+
+    def fill(sel: str, value: str, what: str) -> None:
+        nonlocal did
+        for el in _visible(scope.locator(sel)):
+            try:
+                in_login_form = el.evaluate(
+                    "e => { const box = e.closest('form, [role=dialog], .modal'); "
+                    "return !!(box && box.querySelector('input[type=password]')); }")
+                if in_login_form:
+                    continue
+                if value and not el.input_value() and el.is_editable():
+                    el.fill(value)
+                    say(f"Filled {what}")
+                    did = True
+            except Exception:
+                pass
+
+    fill("input[type=email], input[name*=email i], input[id*=email i], input[placeholder*=email i]", email, "email")
+    fill("input[name*=name i]:not([type=email]):not([type=hidden]):not([name*=user i]), "
+         "input[placeholder='Name' i], input[placeholder*='your name' i], input[id*=name i][type=text]", name, "name")
+    fill("textarea, input[name*=comment i], input[id*=comment i], input[class*=comment i], input[placeholder*=comment i]",
+         settings.get("gate_comment") or "🔥🔥🔥", "comment")
     for el in _visible(scope.locator("input[type=checkbox]")):
         try:
             if not el.is_checked():
                 el.check(timeout=1500)
+                did = True
         except Exception:
-            pass
+            try:
+                el.click(timeout=1500, force=True)
+            except Exception:
+                pass
+    return did
 
 
 def _handle_popup(popup, kind: str, step: str, say) -> None:
@@ -346,8 +372,9 @@ def _handle_popup(popup, kind: str, step: str, say) -> None:
             _click_first(popup, r"^(agree|accept|allow|continue)", say, "Approved Spotify")
             popup.wait_for_timeout(2500)
         else:
-            popup.wait_for_timeout(2500)  # Instagram / Spotify page / YouTube etc: open, then close
-            say(f"Opened {host or kind}")
+            # Instagram / YouTube / TikTok / Spotify artist pages etc: just open, then close (no login)
+            popup.wait_for_timeout(2500)
+            say(f"Opened and closed {host or kind}")
     finally:
         try:
             if not popup.is_closed():
@@ -512,34 +539,215 @@ def _grab_media_page(page, got) -> None:
         pass
 
 
-def _generic(ctx, page, settings, say, got, deadline) -> None:
-    """Best effort for other gate sites: fill forms, open social links, press download/unlock buttons."""
-    clicked: set[str] = set()
-    rx = re.compile(r"(free )?download|unlock|get (the )?(track|file|download)|continue|next|submit|claim", re.I)
-    while "dl" not in got and "bytes" not in got and time.time() < deadline:
-        _fill_forms(page, settings, say)
-        progressed = False
-        for el in _visible(page.locator("button, a, [role=button], input[type=submit]")):
-            try:
-                label = (el.inner_text() or el.get_attribute("value") or "").strip()
-                href = el.get_attribute("href") or ""
-            except Exception:
-                continue
-            key = label + href
-            if not label or key in clicked or len(label) > 40:
-                continue
-            social = re.search(r"follow|like|repost|save|pre-?save|subscribe", label, re.I)
-            if social or rx.search(label):
-                clicked.add(key)
+# Buttons that move a gate forward
+GO_RX = re.compile(r"^\W*(free\s*)?(download|dl)\b|^\W*(get|grab|claim)\b.{0,20}(track|file|download|it)?|unlock|"
+                   r"^\W*(continue|next|submit|confirm|proceed|save\s*&\s*continue|done|i.?ve done|verify)\b", re.I)
+# Social steps (each opens a window or does an action)
+SOCIAL_RX = re.compile(r"\b(follow|like|repost|subscribe|pre-?save|save on|add to library|send comment|post comment|"
+                       r"connect|log ?in with|sign ?in with|continue with|support)\b|"
+                       r"(soundcloud|spotify)\s*(log ?in|sign ?in)", re.I)
+# Sign-ins for the gate site itself (not SoundCloud / Spotify): never click
+SITE_LOGIN_RX = re.compile(r"^\W*(log ?in|sign ?in|login|sign ?up|register|my account|profile)\W*$|"
+                           r"facebook|google|apple|subscribe this channel", re.I)
+NAV_HREF_RX = re.compile(r"log-?in|sign-?in|sign-?up|register|auth|account|/u/|/user|profile|/creator/", re.I)
+# Things that are never part of the gate
+AVOID_RX = re.compile(r"\b(more|other|similar|charts?|top \d+|cart|wishlist|shop|pricing|sign up|join|register|"
+                      r"create|log ?out|privacy|terms|dmca|cookie settings|preferences|decline|reject|share on)\b", re.I)
+# "I did it" confirmations that pop up after a social step
+CONFIRM_RX = re.compile(r"\bi\s*('?ve|have)?\s*(already\s*)?(subscribed|followed|liked|reposted|commented|saved|done|did)\b|"
+                        r"\b(subscribed|followed) (that|it|already)\b|^\W*(done|ok|okay|confirm|i confirm)\W*$", re.I)
+COOKIE_RX = re.compile(r"^\W*(accept( all)?|agree|allow( all)?|got it|ok|i understand)\W*$", re.I)
+OAUTH_HINTS = ("secure.soundcloud.com", "soundcloud.com/connect", "api.soundcloud.com/connect",
+               "accounts.spotify.com/authorize", "accounts.spotify.com/en/authorize")
+
+
+def _elements(page) -> list:
+    """Clickable visible elements in the page and its iframes, skipping header/nav/footer."""
+    out = []
+    for frame in page.frames:
+        try:
+            loc = frame.locator("button, a, input[type=submit], input[type=button], [role=button], [onclick], "
+                                "div[href], span[href], div[class*=btn i], div[class*=button i], span[class*=btn i], "
+                                "[class*=cursor-pointer i]")
+            for el in loc.element_handles():
                 try:
-                    with ctx.expect_page(timeout=6000) as pinfo:
-                        _click(el)
-                    _handle_popup(pinfo.value, "", "", say)
+                    if not el.is_visible():
+                        continue
+                    if el.evaluate("e => !!(e.closest('header, nav, footer, [class*=navbar]') || "
+                                   "(e.closest('[class*=footer]') && !e.closest('.modal, [role=dialog], dialog')))"):
+                        continue
+                    label = (el.inner_text() or el.get_attribute("value") or el.get_attribute("aria-label") or "").strip()
+                    href = el.get_attribute("href") or ""
+                    label = " ".join(label.split())[:60]
+                    if SITE_LOGIN_RX.search(label):
+                        continue
+                    if href and NAV_HREF_RX.search(href) and not (CONFIRM_RX.search(label) or SOCIAL_RX.search(label)):
+                        continue
+                    out.append((el, label, href))
                 except Exception:
                     pass
+        except Exception:
+            pass
+    return out
+
+
+def _close_login_modal(page) -> None:
+    """A gate site's own sign-in pop-up: use its SoundCloud / Spotify button if it has one, else close it."""
+    try:
+        pw = [el for el in _visible(page.locator("input[type=password]"))]
+        if not pw:
+            return
+        box = page.locator(".modal:visible, [role=dialog]:visible").first
+        if box.count() and _visible(box.locator("text=/soundcloud/i")):
+            return  # leave it: the social pass will press 'SoundCloud Login'
+        for sel in (".modal .close, [role=dialog] [aria-label*=close i], .modal [class*=close], button:has-text('×')"):
+            for el in _visible(page.locator(sel)):
+                _click(el)
+                return
+        page.keyboard.press("Escape")
+    except Exception:
+        pass
+
+
+def _confirm(page, clicks: dict, say) -> bool:
+    did = False
+    for el, label, href in _elements(page):
+        if label and CONFIRM_RX.search(label) and clicks.get("confirm:" + label, 0) < 3:
+            clicks["confirm:" + label] = clicks.get("confirm:" + label, 0) + 1
+            if _click(el):
+                say(f"Confirmed '{label}'")
+                did = True
+                page.wait_for_timeout(800)
+    return did
+
+
+def _approve_oauth(page, say) -> bool:
+    url = page.url
+    if not any(h in url for h in OAUTH_HINTS):
+        return False
+    page.wait_for_timeout(1500)
+    if "soundcloud" in url:
+        return _click_first(page, r"^(connect|allow|approve|authorize|continue)", say, "Approved SoundCloud connect")
+    if "login" in url:
+        say("Spotify is not logged in: use Settings > Connect accounts once")
+    return _click_first(page, r"^(agree|accept|allow|continue)", say, "Approved Spotify")
+
+
+def _file_link(href: str) -> bool:
+    u = urlparse(href)
+    return Path(u.path).suffix.lower() in AUDIO_EXT or any(h in u.netloc for h in DIRECT_HOSTS)
+
+
+def _generic(ctx, page, settings, say, got, deadline) -> None:
+    """Works on most gates: cookie banner, then fill email/name/comment/consent, do every social
+    step (SoundCloud actions for real, everything else opened and closed), press the download /
+    continue button, and catch the file however it arrives."""
+    clicks: dict[str, int] = {}
+    idle = 0
+    while "dl" not in got and "bytes" not in got and time.time() < deadline:
+        progressed = False
+        if _approve_oauth(page, say):  # gate redirected this tab to SoundCloud / Spotify approval
+            page.wait_for_timeout(3000)
+            continue
+        if _fill_forms(page, settings, say):
+            progressed = True
+        for frame in page.frames[1:]:
+            try:
+                _fill_forms(frame, settings, say)
+            except Exception:
+                pass
+
+        _close_login_modal(page)
+        if _confirm(page, clicks, say):
+            progressed = True
+        els = _elements(page)
+        # 1. cookie banners
+        for el, label, href in els:
+            if COOKIE_RX.search(label) and clicks.get("cookie:" + label, 0) < 1:
+                clicks["cookie:" + label] = 1
+                _click(el)
                 progressed = True
-                page.wait_for_timeout(1200)
-                if "dl" in got or "bytes" in got:
-                    return
-        if not progressed:
-            page.wait_for_timeout(2000)
+        # 2. a link straight to the file
+        for el, label, href in els:
+            if href and _file_link(href) and clicks.get(href, 0) < 1:
+                clicks[href] = 1
+                say("Found a direct file link")
+                try:
+                    resp = page.context.request.get(href, timeout=120000)
+                    if resp.ok and "text/html" not in resp.headers.get("content-type", ""):
+                        name = _filename_from_headers(resp.headers) or Path(urlparse(href).path).name
+                        got["bytes"] = (name, resp.body())
+                        return
+                except Exception:
+                    pass
+        # 3. social steps, each once
+        social_done = False
+        for el, label, href in els:
+            if not label or len(label) > 45 or AVOID_RX.search(label) or not SOCIAL_RX.search(label):
+                continue
+            key = "social:" + label + href
+            if clicks.get(key):
+                continue
+            clicks[key] = 1
+            step = "follow" if re.search(r"follow", label, re.I) else "like" if re.search(r"like", label, re.I) \
+                else "repost" if re.search(r"repost", label, re.I) else ""
+            try:
+                with ctx.expect_page(timeout=6000) as pinfo:
+                    _click(el)
+                _handle_popup(pinfo.value, "", step, say)
+            except Exception:
+                _approve_oauth(page, say)  # same-tab redirect
+            progressed = True
+            social_done = True
+            page.wait_for_timeout(1000)
+            _confirm(page, clicks, say)
+            if "dl" in got or "bytes" in got:
+                return
+            break  # the page may have changed (pop-up, new step): look again before the next one
+        if social_done:
+            page.wait_for_timeout(800)
+            continue
+        # 4. the button that moves forward (download / continue), retried a few times as it may unlock later
+        for el, label, href in els:
+            if not label or len(label) > 40 or AVOID_RX.search(label) or not GO_RX.search(label):
+                continue
+            if href and not href.startswith(("javascript", "#")) and not _file_link(href) \
+                    and "download" not in href.lower():
+                continue  # a link to another page (e.g. some other track), not this gate's button
+            key = "go:" + label + href
+            if clicks.get(key, 0) >= 3:
+                continue
+            clicks[key] = clicks.get(key, 0) + 1
+            say(f"Clicking '{label}'")
+            try:
+                with ctx.expect_page(timeout=4000) as pinfo:
+                    _click(el)
+                newp = pinfo.value
+                _maybe_direct_from_page(newp, got)
+                if "dl" not in got and "bytes" not in got:
+                    _approve_oauth(newp, say)
+            except Exception:
+                pass
+            progressed = True
+            page.wait_for_timeout(2500)
+            _grab_media_page(page, got)
+            if "dl" in got or "bytes" in got:
+                return
+            break  # page probably changed: look again
+        idle = 0 if progressed else idle + 1
+        if idle == 5:
+            say("Gate looks stuck: you can finish it in the open browser window")
+        page.wait_for_timeout(1500)
+
+
+def save_gate_report(page, name: str) -> Path | None:
+    """Screenshot + HTML of a gate that beat us, so a handler for it can be added later."""
+    try:
+        d = config.LOG_DIR / "gates"
+        d.mkdir(parents=True, exist_ok=True)
+        stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^a-z0-9]+', '-', name.lower())[:40]}"
+        page.screenshot(path=str(d / f"{stem}.png"), full_page=True)
+        (d / f"{stem}.html").write_text(page.content())
+        return d / f"{stem}.png"
+    except Exception:
+        return None

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import queue
 import re
 import shutil
@@ -206,7 +207,9 @@ class BrowserWorker:
         if self._pw is None:
             self._pw = sync_playwright().start()
         kwargs = dict(user_data_dir=str(config.BROWSER_PROFILE), headless=os.environ.get("TRACKGRABBER_HEADLESS") == "1", accept_downloads=True,
-                      viewport={"width": 1200, "height": 820})
+                      viewport={"width": 1200, "height": 820},
+                      # Playwright adds --no-sandbox unless told otherwise; Chrome then shows a warning bar
+                      chromium_sandbox=sys.platform == "darwin")
         try:
             self._ctx = self._pw.chromium.launch_persistent_context(channel="chrome", **kwargs)
         except Exception:

@@ -30,7 +30,9 @@ Files go to `~/Downloads/<playlist name>/`.
    - Enter your **Soulseek username and password**. Quit Soulseek QT while TrackGrabber runs, because one account can only be online once.
    - Enter the **email for gates** (some download gates ask for one).
    - Click **Connect accounts** and log in to SoundCloud and Spotify in the Chrome window that opens, then quit that window with Cmd+Q. (Logging in from your usual browser doesn't count, because this window keeps its own logins. Instagram is never logged into: those steps are just opened and closed.) Download gates reuse those logins.
+   - Optional but recommended: add a **GitHub token** (instructions are in Settings). Then the app sends a problem report to the trackgrabber repo after any run where something went wrong, and installs fixes from it each time it starts.
 3. Paste a link, check the playlist name, and click **Grab**. Tracks marked **Needs you** have a question waiting.
+4. Something looks wrong? Click **Report a problem** on the run and say what happened.
 
 ## Good to know
 
@@ -38,7 +40,10 @@ Files go to `~/Downloads/<playlist name>/`.
 - Rekordbox backups from before each write: `~/Library/Application Support/TrackGrabber/rekordbox-backups` (last 10 kept).
 - If writing to Rekordbox ever fails, the app also saves the playlist as XML in `.../TrackGrabber/xml`. In Rekordbox, show the XML in the sidebar via Preferences → View → rekordbox xml, then drag the playlist in.
 - New tracks show in Rekordbox un-analysed; let Rekordbox analyse them as usual.
-- Logs: `~/Library/Application Support/TrackGrabber/logs`.
+- Logs: `~/Library/Application Support/TrackGrabber/logs`. Problem reports are also saved in `logs/reports`.
+- Re-running a link is safe: songs already downloaded are reused, and earlier SoundCloud rips are replaced if a better copy turns up.
+- Rips are a last resort and are marked "SoundCloud stream rip (low quality)" in the file's comment. Major-label tracks on SoundCloud are locked (DRM) and can't be ripped at all, so for those it's the free download or Soulseek.
+- If Soulseek isn't connected, tracks wait (up to 10 minutes) instead of falling back to a rip. The usual cause is Soulseek QT being open with the same account.
 
 ## For developers
 

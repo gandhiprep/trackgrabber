@@ -3,7 +3,7 @@
 After every run, anything that didn't go to plan (a gate that didn't give a file, a track that
 wasn't found, a fallback to the SoundCloud rip, an error) is written up:
   - always locally, in ~/Library/Application Support/TrackGrabber/logs/reports/
-  - and, when a GitHub token is set in Settings, as an issue in your private TrackGrabber repo
+  - and, when a GitHub token is set in Settings, as an issue in your TrackGrabber repo
     (screenshots and page copies of stuck gates go to that repo's "reports" branch).
 Passwords, keys and your email address are removed first.
 """

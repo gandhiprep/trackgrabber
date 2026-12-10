@@ -1,0 +1,355 @@
+"""Soulseek via slskd (a background Soulseek client with a local web API).
+
+Soulseek QT has no way to be controlled by another program, so the app runs slskd with your
+Soulseek account instead. Note: one account can only be logged in once, so Soulseek QT will be
+disconnected while this runs (and vice versa).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import requests
+
+from . import config, textmatch
+
+log = logging.getLogger(__name__)
+
+
+# ------------------------------------------------------------------ process management
+
+class Slskd:
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.search_lock = threading.Lock()
+        self._lock = threading.Lock()
+
+    @property
+    def settings(self) -> dict:
+        return config.load()
+
+    @property
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self.settings['slskd_web_port']}/api/v0"
+
+    def _headers(self) -> dict:
+        return {"X-API-Key": self.settings["slskd_api_key"]}
+
+    def binary(self) -> Path | None:
+        for name in ("slskd", "slskd.exe"):
+            p = config.SLSKD_DIR / "bin" / name
+            if p.exists():
+                return p
+        found = shutil.which("slskd")
+        return Path(found) if found else None
+
+    def write_config(self) -> Path:
+        s = self.settings
+        cfg = config.SLSKD_DIR / "slskd.yml"
+        q = lambda v: '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+        cfg.write_text(f"""# Written by TrackGrabber. Edit settings in the app instead.
+directories:
+  incomplete: {q(config.SLSKD_DIR / 'incomplete')}
+  downloads: {q(config.SLSKD_INCOMING)}
+shares:
+  directories: []
+flags:
+  no_version_check: true
+web:
+  port: {s['slskd_web_port']}
+  ip_address: 127.0.0.1
+  https:
+    disabled: true
+  authentication:
+    disabled: false
+    username: trackgrabber
+    password: {q(s['slskd_api_key'][:20])}
+    api_keys:
+      trackgrabber:
+        key: {q(s['slskd_api_key'])}
+        role: administrator
+        cidr: 127.0.0.1/32,::1/128
+soulseek:
+  username: {q(s['soulseek_username'])}
+  password: {q(s['soulseek_password'])}
+  listen_port: {s['slskd_listen_port']}
+  description: |
+    DJ
+""")
+        os.chmod(cfg, 0o600)
+        return cfg
+
+    def running(self) -> bool:
+        try:
+            requests.get(f"{self.base}/application", headers=self._headers(), timeout=3)
+            return True
+        except requests.RequestException:
+            return False
+
+    def start(self) -> str:
+        with self._lock:
+            s = self.settings
+            if not s["soulseek_username"] or not s["soulseek_password"]:
+                return "Soulseek login not set (Settings)"
+            if self.running():
+                return "running"
+            exe = self.binary()
+            if not exe:
+                return "slskd is not installed (run setup again)"
+            cfg = self.write_config()
+            log_f = open(config.LOG_DIR / "slskd.log", "ab")
+            self.proc = subprocess.Popen(
+                [str(exe), "--app-dir", str(config.SLSKD_DIR / "app"), "--config", str(cfg), "--no-logo"],
+                stdout=log_f, stderr=subprocess.STDOUT, cwd=str(config.SLSKD_DIR),
+            )
+            for _ in range(60):
+                if self.running():
+                    return "started"
+                if self.proc.poll() is not None:
+                    return "slskd exited, see logs/slskd.log"
+                time.sleep(1)
+            return "slskd did not start in time"
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc = None
+
+    def restart(self) -> str:
+        self.stop()
+        return self.start()
+
+    def status(self) -> dict:
+        try:
+            r = requests.get(f"{self.base}/server", headers=self._headers(), timeout=3)
+            d = r.json()
+            return {"running": True, "connected": bool(d.get("isConnected")), "logged_in": bool(d.get("isLoggedIn")),
+                    "state": d.get("state")}
+        except Exception:
+            return {"running": False, "connected": False, "logged_in": False, "state": "not running"}
+
+    def wait_logged_in(self, seconds: int = 30) -> bool:
+        end = time.time() + seconds
+        while time.time() < end:
+            if self.status().get("logged_in"):
+                return True
+            time.sleep(1)
+        return False
+
+    # -------------------------------------------------------------- API
+
+    def search(self, text: str, timeout_s: int) -> list[dict]:
+        """Run one Soulseek search, return a flat list of files with peer info."""
+        sid = str(uuid.uuid4())
+        with self.search_lock:
+            for attempt in range(5):
+                r = requests.post(f"{self.base}/searches", headers=self._headers(), timeout=15, json={
+                    "id": sid, "searchText": text, "searchTimeout": timeout_s * 1000,
+                    "responseLimit": 200, "fileLimit": 5000, "filterResponses": True,
+                    "minimumResponseFileCount": 1, "maximumPeerQueueLength": 1000000,
+                })
+                if r.status_code == 429:
+                    time.sleep(1)
+                    continue
+                r.raise_for_status()
+                break
+        end = time.time() + timeout_s + 10
+        while time.time() < end:
+            time.sleep(1.5)
+            st = requests.get(f"{self.base}/searches/{sid}", headers=self._headers(), timeout=10).json()
+            if st.get("isComplete") or "Completed" in str(st.get("state")):
+                break
+        resp = requests.get(f"{self.base}/searches/{sid}/responses", headers=self._headers(), timeout=20).json()
+        try:
+            requests.delete(f"{self.base}/searches/{sid}", headers=self._headers(), timeout=5)
+        except requests.RequestException:
+            pass
+        files = []
+        for peer in resp or []:
+            for f in peer.get("files") or []:
+                files.append({
+                    "username": peer.get("username"),
+                    "free_slot": bool(peer.get("hasFreeUploadSlot")),
+                    "queue": peer.get("queueLength") or 0,
+                    "speed": peer.get("uploadSpeed") or 0,
+                    "filename": f.get("filename") or "",
+                    "size": f.get("size") or 0,
+                    "ext": (f.get("extension") or Path((f.get("filename") or "").replace("\\", "/")).suffix).lstrip(".").lower(),
+                    "bitrate": f.get("bitRate"),
+                    "bit_depth": f.get("bitDepth"),
+                    "sample_rate": f.get("sampleRate"),
+                    "length": f.get("length"),
+                })
+        return files
+
+    def download(self, cand: dict, timeout_s: int, progress: Callable[[str], None]) -> Path | None:
+        user = cand["username"]
+        r = requests.post(f"{self.base}/transfers/downloads/{requests.utils.quote(user, safe='')}",
+                          headers=self._headers(), timeout=30,
+                          json=[{"filename": cand["filename"], "size": cand["size"]}])
+        if r.status_code >= 300:
+            progress(f"peer refused: {r.text[:100]}")
+            return None
+        started = time.time()
+        last_pct = -1
+        while time.time() - started < timeout_s:
+            time.sleep(2)
+            t = self._find_transfer(user, cand["filename"])
+            if not t:
+                continue
+            state = str(t.get("state") or "")
+            if "Succeeded" in state:
+                return self._local_file(cand["filename"], started)
+            if "Completed" in state:  # Errored / Rejected / TimedOut / Cancelled
+                progress(f"transfer {state.split(',')[-1].strip().lower()}")
+                return None
+            pct = int(t.get("percentComplete") or 0)
+            if pct != last_pct and pct > 0:
+                progress(f"downloading {pct}% from {user}")
+                last_pct = pct
+            elif "Queued" in state:
+                pos = t.get("placeInQueue")
+                progress(f"queued at {user}" + (f" (#{pos})" if pos else ""))
+                if time.time() - started > min(120, timeout_s / 2) and pct == 0:
+                    progress("queue too long, trying another peer")
+                    self._cancel(user, t.get("id"))
+                    return None
+        t = self._find_transfer(user, cand["filename"])
+        if t:
+            self._cancel(user, t.get("id"))
+        progress("timed out")
+        return None
+
+    def _find_transfer(self, user: str, filename: str) -> dict | None:
+        r = requests.get(f"{self.base}/transfers/downloads/{requests.utils.quote(user, safe='')}",
+                         headers=self._headers(), timeout=10)
+        if r.status_code != 200:
+            return None
+        for d in r.json().get("directories") or []:
+            for f in d.get("files") or []:
+                if f.get("filename") == filename:
+                    return f
+        return None
+
+    def _cancel(self, user: str, tid: str | None) -> None:
+        if not tid:
+            return
+        try:
+            requests.delete(f"{self.base}/transfers/downloads/{requests.utils.quote(user, safe='')}/{tid}",
+                            headers=self._headers(), params={"remove": "true"}, timeout=10)
+        except requests.RequestException:
+            pass
+
+    def _local_file(self, remote: str, since: float) -> Path | None:
+        """slskd saves to <incoming>/<remote folder>/<file name> (maybe with a suffix if it existed)."""
+        name = remote.replace("\\", "/").split("/")[-1]
+        stem, ext = os.path.splitext(name)
+        best = None
+        for p in config.SLSKD_INCOMING.rglob(f"*{ext}"):
+            if p.stem.startswith(stem[:40]) and p.stat().st_mtime >= since - 5:
+                if best is None or p.stat().st_mtime > best.stat().st_mtime:
+                    best = p
+        return best
+
+
+SLSKD = Slskd()
+
+
+# ------------------------------------------------------------------ search strategy
+
+def queries_for(name: textmatch.TrackName) -> list[str]:
+    """Several searches, from specific to loose (exact search is usually too narrow)."""
+    def q(*parts: str) -> str:
+        words = []
+        for p in parts:
+            for w in textmatch.norm(p).split():
+                if len(w) > 1 and w not in words and w not in ("the", "and", "feat", "ft", "remix", "edit", "mix"):
+                    words.append(w)
+        return " ".join(words)
+
+    artist = name.artists[0] if name.artists else ""
+    remixer = " ".join(name.remixers)
+    out = [
+        q(artist, name.core_title, remixer),
+        q(name.core_title, remixer) if remixer else "",
+        q(artist, name.core_title),
+        q(name.core_title) if len(name.core_title) >= 6 or len(name.core_title.split()) >= 2 else "",
+    ]
+    # a raw (not de-leeted) variant when the title used digit-for-letter spelling
+    seen, final = set(), []
+    for x in out:
+        if x and x not in seen:
+            seen.add(x)
+            final.append(x)
+    return final
+
+
+@dataclass
+class Ranked:
+    cand: dict
+    score: float
+    tier: int
+    reason: str
+
+    def to_option(self) -> dict:
+        c = self.cand
+        parts = c["filename"].replace("\\", "/").split("/")
+        return {
+            "id": f"{c['username']}|{c['filename']}",
+            "file": parts[-1],
+            "folder": "/".join(parts[-3:-1]),
+            "user": c["username"],
+            "format": c["ext"].upper(),
+            "quality": textmatch.TIER_LABEL.get(self.tier, "?"),
+            "bitrate": c.get("bitrate"),
+            "length": c.get("length"),
+            "size_mb": round((c.get("size") or 0) / 1e6, 1),
+            "score": round(self.score),
+            "free_slot": c["free_slot"],
+            "queue": c["queue"],
+            "note": self.reason,
+        }
+
+
+def rank(name: textmatch.TrackName, files: list[dict], sc_seconds: float | None, min_bitrate: int) -> list[Ranked]:
+    ranked = []
+    seen = set()
+    for f in files:
+        key = (f["username"], f["filename"])
+        if key in seen:
+            continue
+        seen.add(key)
+        tier = textmatch.quality_tier(f["ext"], f.get("bitrate"), f.get("bit_depth"), min_bitrate)
+        if tier is None:
+            continue
+        score, reason = textmatch.candidate_score(name, f["filename"], f.get("length"), sc_seconds)
+        if score < 55:
+            continue
+        ranked.append(Ranked(f, score, tier, reason))
+    # Good matches first by quality tier; inside a tier prefer better match, free slot, short queue, speed
+    ranked.sort(key=lambda r: (-(r.score >= 80), r.tier, -round(r.score / 5), not r.cand["free_slot"],
+                               r.cand["queue"], -r.cand["speed"]))
+    return ranked
+
+
+def auto_pick(ranked: list[Ranked], sc_seconds: float | None, threshold: float) -> list[Ranked]:
+    """Candidates safe to download without asking, best first."""
+    ok = []
+    for r in ranked:
+        length = r.cand.get("length")
+        length_ok = (length and sc_seconds and abs(length - sc_seconds) <= 6) or (not length and r.score >= 95)
+        if r.score >= threshold and length_ok:
+            ok.append(r)
+    return ok

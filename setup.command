@@ -1,0 +1,42 @@
+#!/bin/bash
+# TrackGrabber setup: double-click this once (and again any time to update everything).
+set -euo pipefail
+cd "$(dirname "$0")"
+DATA="$HOME/Library/Application Support/TrackGrabber"
+mkdir -p "$DATA/slskd/bin"
+
+echo "==> 1/4  Python tools (uv)"
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v uv >/dev/null 2>&1; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+
+echo "==> 2/4  App libraries"
+[ -x .venv/bin/python ] || uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python --upgrade -r requirements.txt
+
+echo "==> 3/4  Browser for download gates"
+.venv/bin/python -m playwright install chromium
+
+echo "==> 4/4  Soulseek client (slskd)"
+case "$(uname -m)" in
+  arm64) RT="osx-arm64" ;;
+  *)     RT="osx-x64" ;;
+esac
+URL=$(curl -fsSL https://api.github.com/repos/slskd/slskd/releases/latest | .venv/bin/python -c "
+import json, sys
+rel = json.load(sys.stdin)
+print(next(a['browser_download_url'] for a in rel['assets'] if a['name'].endswith('-$RT.zip')))")
+echo "    $URL"
+TMPZIP="$(mktemp -d)/slskd.zip"
+curl -fsSL -o "$TMPZIP" "$URL"
+rm -rf "$DATA/slskd/bin" && mkdir -p "$DATA/slskd/bin"
+unzip -q -o "$TMPZIP" -d "$DATA/slskd/bin"
+chmod +x "$DATA/slskd/bin/slskd"
+xattr -dr com.apple.quarantine "$DATA/slskd/bin" 2>/dev/null || true
+rm -f "$TMPZIP"
+
+chmod +x start.command
+echo
+echo "All set. Double-click start.command to open TrackGrabber."

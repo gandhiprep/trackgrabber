@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrackGrabber</title>
+<style>
+  :root {
+    --bg: #0e0f12; --panel: #16181d; --panel2: #1c1f26; --line: #262a33; --text: #e8eaef; --muted: #8b92a1;
+    --accent: #ff5a1f; --accent2: #ff7a45; --ok: #3ecf8e; --warn: #f5b942; --bad: #f26d6d; --info: #6ea8ff;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 18px 28px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: rgba(14,15,18,.92); backdrop-filter: blur(8px); z-index: 5; }
+  .logo { font-weight: 700; font-size: 17px; letter-spacing: -.01em; display: flex; align-items: center; gap: 9px; }
+  .logo i { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, var(--accent), #ffb347); display: inline-block; }
+  .pills { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 8px 14px; border-radius: 9px; cursor: pointer; }
+  button:hover { border-color: #3a404c; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { background: var(--accent2); }
+  button.small { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+  button.ghost { background: transparent; }
+  main { max-width: 1080px; margin: 0 auto; padding: 26px 28px 80px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: 18px; }
+  .grab { display: grid; grid-template-columns: 1fr 260px auto; gap: 10px; }
+  input, select { font: inherit; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 9px; padding: 10px 12px; width: 100%; }
+  input:focus { outline: none; border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .job-head { display: flex; align-items: flex-start; gap: 12px; }
+  .job-title { font-weight: 650; font-size: 16px; }
+  .job-sub { color: var(--muted); font-size: 12px; word-break: break-all; }
+  .counts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .rb { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--panel2); display: flex; gap: 10px; align-items: center; font-size: 13px; }
+  .rb.wait { border: 1px solid var(--warn); }
+  .tracks { margin-top: 14px; border-top: 1px solid var(--line); }
+  .t { display: grid; grid-template-columns: 34px 1fr 140px; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--line); align-items: start; }
+  .t img, .t .noart { width: 34px; height: 34px; border-radius: 6px; object-fit: cover; background: var(--panel2); }
+  .tname { font-weight: 550; } .tname .a { color: var(--muted); font-weight: 400; }
+  .tstep { color: var(--muted); font-size: 12px; margin-top: 2px; cursor: pointer; }
+  .tmeta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .status { justify-self: end; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; background: var(--panel2); color: var(--muted); }
+  .s-done { color: var(--ok); } .s-in_library { color: var(--info); } .s-needs_review { color: #111; background: var(--warn); }
+  .s-failed { color: var(--bad); } .s-downloading, .s-checking { color: var(--accent2); } .s-skipped { color: var(--muted); }
+  .log { grid-column: 2 / 4; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 220px; overflow: auto; }
+  .review { grid-column: 2 / 4; background: var(--panel2); border: 1px solid var(--warn); border-radius: 10px; padding: 12px; }
+  .review h4 { margin: 0 0 4px; font-size: 13px; }
+  .compare { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .compare b { color: var(--text); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.file { word-break: break-word; } td.file small { color: var(--muted); display: block; }
+  .good { color: var(--ok); } .meh { color: var(--warn); } .bad { color: var(--bad); }
+  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 0; width: min(620px, 94vw); }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  .dlg-head { padding: 16px 20px; border-bottom: 1px solid var(--line); font-weight: 650; display: flex; }
+  .dlg-body { padding: 16px 20px; display: grid; gap: 14px; max-height: 70vh; overflow: auto; }
+  .dlg-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+  label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .check { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 13px; }
+  .check input { width: auto; }
+  .section { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 6px; }
+  .connect { background: var(--panel2); border-radius: 10px; padding: 12px; font-size: 13px; }
+  @media (max-width: 760px) { .grab { grid-template-columns: 1fr; } .t { grid-template-columns: 34px 1fr; } .status { grid-column: 2; justify-self: start; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><i></i>TrackGrabber</div>
+  <div class="pills" id="pills"></div>
+  <button class="small" onclick="openSettings()">Settings</button>
+</header>
+<main>
+  <div class="card">
+    <div class="grab">
+      <input id="link" placeholder="Paste a SoundCloud track or playlist link" autocomplete="off">
+      <input id="playlist" placeholder="Rekordbox playlist name">
+      <button class="primary" id="go" onclick="grab()">Grab</button>
+    </div>
+    <div class="hint" id="hint">New tracks are saved to Downloads/&lt;playlist&gt; and added to that Rekordbox playlist (made if it doesn't exist). Songs you already own are skipped.</div>
+  </div>
+  <div id="jobs"></div>
+</main>
+
+<dialog id="settings">
+  <div class="dlg-head">Settings</div>
+  <div class="dlg-body">
+    <div class="section">Accounts for download gates</div>
+    <div class="connect">
+      Log in once to <b>SoundCloud</b>, <b>Spotify</b> and <b>Instagram</b> in the app's own browser window. Gates reuse those logins. Close the window when you're done.
+      <div class="actions"><button class="small" onclick="api('/api/connect-accounts',{}).then(()=>toast('Browser opened: log in, then close it'))">Connect accounts</button></div>
+    </div>
+    <div class="row2">
+      <label>Email for gates<input id="s_gate_email" placeholder="you@example.com"></label>
+      <label>Comment for gates<input id="s_gate_comment"></label>
+    </div>
+    <div class="section">Soulseek</div>
+    <div class="row2">
+      <label>Username<input id="s_soulseek_username" autocomplete="off"></label>
+      <label>Password<input id="s_soulseek_password" type="password" autocomplete="new-password" placeholder="(saved)"></label>
+    </div>
+    <div class="hint" style="margin-top:-6px">Same account as Soulseek QT is fine, but quit Soulseek QT while this runs: one account can only be online once.</div>
+    <div class="section">Files &amp; quality</div>
+    <div class="row2">
+      <label>Downloads folder<input id="s_downloads_root"></label>
+      <label>Lowest bitrate allowed (kbps)<input id="s_min_bitrate" type="number" min="96" max="320"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="s_add_owned_tracks_to_playlist"> Also put songs I already own into the playlist</label>
+    <div class="section">Rekordbox</div>
+    <label>Library file (leave blank to find it automatically)<input id="s_rekordbox_db_path" placeholder="~/Library/Pioneer/rekordbox/master.db"></label>
+    <div class="actions"><button class="small" onclick="api('/api/library/reload',{}).then(r=>toast(r.error||('Library: '+r.tracks+' tracks')))">Re-read library</button>
+      <button class="small" onclick="api('/api/soulseek/restart',{}).then(r=>toast('Soulseek: '+r.result))">Reconnect Soulseek</button></div>
+  </div>
+  <div class="dlg-foot"><button class="ghost" onclick="settingsDlg.close()">Cancel</button><button class="primary" onclick="saveSettings()">Save</button></div>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const settingsDlg = $('settings');
+const openLogs = new Set();
+let state = null, peekTimer = null, playlistTouched = false;
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mmss = (s) => s ? `${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,'0')}` : '–';
+
+async function api(url, body) {
+  const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+function toast(msg) { $('hint').textContent = msg; }
+
+$('playlist').addEventListener('input', () => playlistTouched = true);
+$('link').addEventListener('input', () => {
+  clearTimeout(peekTimer);
+  const link = $('link').value.trim();
+  if (!link.includes('soundcloud')) return;
+  peekTimer = setTimeout(async () => {
+    toast('Reading link…');
+    try {
+      const p = await api('/api/peek', {link});
+      if (!playlistTouched) $('playlist').value = p.playlist ? p.title : ($('playlist').value || 'SoundCloud Downloads');
+      toast(p.playlist ? `Playlist "${p.title}" · ${p.count} tracks` : `Single track: ${p.title}`);
+    } catch (e) { toast(e.message); }
+  }, 450);
+});
+$('link').addEventListener('keydown', e => { if (e.key === 'Enter') grab(); });
+
+async function grab() {
+  const link = $('link').value.trim();
+  if (!link) return;
+  $('go').disabled = true;
+  try {
+    await api('/api/jobs', {link, playlist: $('playlist').value.trim()});
+    $('link').value = ''; $('playlist').value = ''; playlistTouched = false;
+    toast('Started. You can paste another link any time.');
+    refresh();
+  } catch (e) { toast(e.message); }
+  $('go').disabled = false;
+}
+
+function pills(s) {
+  const sl = s.soulseek || {}, rb = s.rekordbox || {};
+  const slDot = sl.logged_in ? 'ok' : sl.running ? 'warn' : 'bad';
+  const slText = sl.logged_in ? 'Soulseek online' : (s.settings.soulseek_username ? `Soulseek: ${sl.state || 'offline'}` : 'Soulseek: add login');
+  const rbDot = rb.error ? 'bad' : rb.running ? 'warn' : 'ok';
+  const rbText = rb.error ? 'Rekordbox library not found' : `Rekordbox: ${rb.tracks} tracks${rb.running ? ' · open' : ''}`;
+  return `<span class="pill"><span class="dot ${slDot}"></span>${esc(slText)}</span><span class="pill"><span class="dot ${rbDot}"></span>${esc(rbText)}</span>`;
+}
+
+const STATUS_LABEL = {queued:'Queued', checking:'Checking', in_library:'Owned', needs_review:'Needs you', downloading:'Working', done:'Got it', failed:'Not found', skipped:'Skipped'};
+
+function reviewHtml(job, t) {
+  const r = t.review;
+  const sc = `<b>${esc(t.artist)} – ${esc(t.title)}</b> · ${mmss(t.duration)} on SoundCloud`;
+  if (r.kind === 'library') {
+    const rows = r.options.map(o => `<tr><td class="file">${esc(o.label)}<small>${esc(o.path)}</small></td><td>${o.score}%</td>
+      <td><button class="small" onclick="answer('${job.id}',${t.index},${esc(JSON.stringify(o.id))})">That's it, skip</button></td></tr>`).join('');
+    return `<div class="review"><h4>${esc(r.question)}</h4><div class="compare">Comparing to: ${sc}</div>
+      <table><tr><th>In your library</th><th>Match</th><th></th></tr>${rows}</table>
+      <div class="actions"><button class="small primary" onclick="answer('${job.id}',${t.index},'download')">Not it, download</button></div></div>`;
+  }
+  const rows = r.options.map(o => {
+    const diff = (o.length && t.duration) ? Math.round(o.length - t.duration) : null;
+    const lcls = diff === null ? '' : Math.abs(diff) <= 5 ? 'good' : Math.abs(diff) <= 30 ? 'meh' : 'bad';
+    const scls = o.score >= 85 ? 'good' : o.score >= 70 ? 'meh' : 'bad';
+    return `<tr><td class="file">${esc(o.file)}<small>${esc(o.folder)}${o.note ? ' · ' + esc(o.note) : ''}</small></td>
+      <td>${esc(o.quality)}${o.bitrate ? `<small style="display:block;color:var(--muted)">${o.bitrate} kbps</small>` : ''}</td>
+      <td class="${lcls}">${mmss(o.length)}${diff !== null && diff !== 0 ? ` <small>(${diff > 0 ? '+' : ''}${diff}s)</small>` : ''}</td>
+      <td class="${scls}">${o.score}%</td>
+      <td>${esc(o.user)}<small style="display:block;color:var(--muted)">${o.free_slot ? 'free slot' : 'queue ' + o.queue}</small></td>
+      <td><button class="small" onclick="answer('${job.id}',${t.index},${esc(JSON.stringify(o.id))})">Use this</button></td></tr>`;
+  }).join('');
+  return `<div class="review"><h4>${esc(r.question)}</h4><div class="compare">Looking for: ${sc}</div>
+    <table><tr><th>Soulseek file</th><th>Quality</th><th>Length</th><th>Match</th><th>Peer</th><th></th></tr>${rows}</table>
+    <div class="actions"><button class="small primary" onclick="answer('${job.id}',${t.index},'none')">None of these: rip from SoundCloud</button>
+    <button class="small ghost" onclick="skipTrack('${job.id}',${t.index})">Skip this track</button></div></div>`;
+}
+
+function trackHtml(job, t) {
+  const key = job.id + ':' + t.index;
+  const art = t.artwork ? `<img src="${esc(t.artwork)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noart'}))">` : '<div class="noart"></div>';
+  let meta = '';
+  if (t.status === 'done') meta = `${esc(t.quality)} · ${esc(t.source)}${t.rekordbox_added ? ' · in Rekordbox' : ''}`;
+  else if (t.status === 'in_library') meta = `You have: ${esc(t.library_match)}`;
+  return `<div class="t">${art}
+    <div><div class="tname">${esc(t.title)} <span class="a">· ${esc(t.artist)}</span></div>
+      <div class="tstep" onclick="toggleLog('${key}')" title="Show details">${esc(t.step || '')} ▾</div>
+      ${meta ? `<div class="tmeta">${meta}</div>` : ''}</div>
+    <span class="status s-${t.status}">${STATUS_LABEL[t.status] || t.status}</span>
+    ${t.review ? reviewHtml(job, t) : ''}
+    ${openLogs.has(key) ? `<div class="log">${esc(t.log.join('\n'))}\n<a href="${esc(t.url)}" target="_blank" style="color:var(--info)">${esc(t.url)}</a></div>` : ''}
+  </div>`;
+}
+
+function jobHtml(j) {
+  const c = j.counts || {};
+  const chips = Object.entries(c).map(([k, v]) => `<span class="chip s-${k}">${STATUS_LABEL[k] || k}: ${v}</span>`).join('');
+  let rb = '';
+  if (j.status === 'waiting_rekordbox') rb = `<div class="rb wait">⏸ ${esc(j.rekordbox_message)}<span style="flex:1"></span><button class="small ghost" onclick="api('/api/jobs/${j.id}/rekordbox/skip',{})">Skip Rekordbox</button></div>`;
+  else if (j.rekordbox_message) rb = `<div class="rb">${esc(j.rekordbox_message)}<span style="flex:1"></span>${/Could not|skipped/.test(j.rekordbox_message) ? `<button class="small" onclick="api('/api/jobs/${j.id}/rekordbox/retry',{})">Try again</button>` : ''}</div>`;
+  const statusText = {resolving: 'Reading link…', running: 'Working', waiting_rekordbox: 'Waiting for Rekordbox to close', done: 'Finished', failed: 'Failed'}[j.status] || j.status;
+  return `<div class="card"><div class="job-head"><div style="flex:1">
+      <div class="job-title">${esc(j.playlist || 'New link')}</div>
+      <div class="job-sub">${esc(statusText)}${j.message ? ' · ' + esc(j.message) : ''} · ${esc(j.link)}</div>
+      <div class="counts">${chips}</div></div>
+      ${j.folder ? `<button class="small" onclick="api('/api/jobs/${j.id}/open',{})">Open folder</button>` : ''}</div>
+    ${rb}
+    <div class="tracks">${j.tracks.map(t => trackHtml(j, t)).join('')}</div></div>`;
+}
+
+function render() {
+  if (!state) return;
+  $('pills').innerHTML = pills(state);
+  // don't redraw while someone is mid-click inside a review table
+  $('jobs').innerHTML = state.jobs.length ? state.jobs.map(jobHtml).join('') : '<div class="empty">Paste a SoundCloud link above to start.</div>';
+}
+
+function toggleLog(key) { openLogs.has(key) ? openLogs.delete(key) : openLogs.add(key); render(); }
+async function answer(jobId, idx, value) { await api(`/api/jobs/${jobId}/tracks/${idx}/answer`, {answer: value}).catch(e => toast(e.message)); refresh(); }
+async function skipTrack(jobId, idx) { await api(`/api/jobs/${jobId}/tracks/${idx}/skip`, {}); refresh(); }
+
+const FIELDS = ['gate_email', 'gate_comment', 'soulseek_username', 'soulseek_password', 'downloads_root', 'min_bitrate', 'add_owned_tracks_to_playlist', 'rekordbox_db_path'];
+function openSettings() {
+  const s = state.settings;
+  for (const f of FIELDS) {
+    const el = $('s_' + f);
+    if (el.type === 'checkbox') el.checked = !!s[f];
+    else if (f === 'soulseek_password') { el.value = ''; el.placeholder = s.soulseek_password_set ? '(saved)' : ''; }
+    else el.value = s[f] ?? '';
+  }
+  settingsDlg.showModal();
+}
+async function saveSettings() {
+  const body = {};
+  for (const f of FIELDS) { const el = $('s_' + f); body[f] = el.type === 'checkbox' ? el.checked : el.value; }
+  try { await api('/api/settings', body); settingsDlg.close(); toast('Settings saved'); refresh(); } catch (e) { alert(e.message); }
+}
+
+async function refresh() {
+  try { state = await api('/api/state'); render(); } catch (e) { $('pills').innerHTML = '<span class="pill"><span class="dot bad"></span>App not running</span>'; }
+}
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

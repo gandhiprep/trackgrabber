@@ -305,7 +305,7 @@ def _run_gate(ctx, url: str, dest_dir: Path, basename: str, settings: dict, say)
         else:
             _generic(ctx, page, settings, say, got, deadline)
         if settings.get("_said_email") and "dl" not in got and "bytes" not in got:
-            return GateResult(None, "Gate needs an email address (Settings > Email for gates)")
+            return GateResult(None, "Gate needs a working email address (Settings > Email for gates)")
 
         while "dl" not in got and "bytes" not in got and time.time() < deadline:
             for p in list(ctx.pages):
@@ -403,6 +403,16 @@ def _needs_human(page, settings: dict, say) -> bool:
             if _visible(page.locator("input[type=email], input[name*=email i]:not([name$=name i])")):
                 settings["_said_email"] = True
                 say("This gate asks for an email address: add one in Settings > Email for gates")
+                return True
+        except Exception:
+            pass
+    if settings.get("gate_email"):
+        try:
+            errs = [e for e in _visible(page.locator(".name_error_email, .hype-invalid-feedback, .error, .invalid-feedback"))
+                    if re.search(r"valid email", e.inner_text() or "", re.I)]
+            if errs:
+                settings["_said_email"] = True
+                say("The gate rejected the email address in Settings > Email for gates: check it's a real one")
                 return True
         except Exception:
             pass
@@ -749,7 +759,7 @@ GO_RX = re.compile(r"^\W*(free\s*)?(download|dl)\b|^\W*(get|grab|claim)\b.{0,20}
 # Social steps (each opens a window or does an action)
 SOCIAL_RX = re.compile(r"\b(follow|like|repost|subscribe|pre-?save|save on|add to library|send comment|post comment|"
                        r"connect|log ?in with|sign ?in with|continue with|support)\b|"
-                       r"(soundcloud|spotify)\s*(log ?in|sign ?in)", re.I)
+                       r"(soundcloud|spotify)\s*(log ?in|sign ?in)|^\W*open\b(?=\W*$|\s+(instagram|youtube|tiktok|spotify|soundcloud|twitter|facebook|x|link)\b)", re.I)
 # Sign-ins for the gate site itself (not SoundCloud / Spotify): never click
 SITE_LOGIN_RX = re.compile(r"^\W*(log ?in|sign ?in|login|sign ?up|register|my account|profile)\W*$|"
                            r"facebook|google|apple|subscribe this channel", re.I)

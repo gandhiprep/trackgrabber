@@ -139,15 +139,24 @@ class BrowserWorker:
         self._thread = threading.Thread(target=self._loop, name="browser", daemon=True)
         self._thread.start()
 
-    def run(self, fn: Callable, *args, timeout: float = 900):
+    def run(self, fn: Callable, *args, timeout: float = 900, queue_timeout: float = 3600):
+        """Run fn on the browser thread. Pages go one at a time, so a task may wait its turn:
+        `timeout` counts from when it starts, not from when it joined the queue. A task that
+        never got its turn is taken out of the queue, so the browser doesn't run it later for nobody."""
         self._ensure_thread()
         fut: Future = Future()
-        self._q.put((fn, args, fut))
+        started = threading.Event()
+        self._q.put((fn, args, fut, started))
+        if not started.wait(queue_timeout) and fut.cancel():
+            raise TimeoutError("the browser was busy with other download pages for too long")
         return fut.result(timeout=timeout)
 
     def _loop(self) -> None:
         while True:
-            fn, args, fut = self._q.get()
+            fn, args, fut, started = self._q.get()
+            if not fut.set_running_or_notify_cancel():
+                continue  # the caller gave up waiting
+            started.set()
             for attempt in (1, 2):
                 try:
                     fut.set_result(fn(self._context(), *args))

@@ -119,6 +119,7 @@ soulseek:
             self.proc = subprocess.Popen(
                 [str(exe), "--app-dir", str(config.SLSKD_DIR / "app"), "--config", str(cfg), "--no-logo"],
                 stdout=log_f, stderr=subprocess.STDOUT, cwd=str(config.SLSKD_DIR),
+                start_new_session=True,  # its own session: closing the Terminal window must not kill it
             )
             for _ in range(60):
                 if self.running():

@@ -228,10 +228,30 @@ def run() -> None:
     # Closing the Terminal window (SIGHUP) or quitting: don't leave the Soulseek client running
     atexit.register(soulseek.SLSKD.stop)
 
+    atexit.register(lambda: log.info("TrackGrabber stopped"))
+
+    def _busy() -> bool:
+        return any(j.status not in ("done", "failed") for j in MANAGER.jobs.values())
+
     def _hangup(*_):
-        soulseek.SLSKD.stop()
-        os._exit(0)
+        # The Terminal window was closed. Mid-run, finish the run first (in the background), then quit.
+        if not _busy():
+            log.info("Terminal window closed: stopping")
+            soulseek.SLSKD.stop()
+            os._exit(0)
+        log.warning("Terminal window closed during a run: finishing the run in the background, then stopping")
+
+        def _finish_then_quit():
+            import time
+            while _busy():
+                time.sleep(10)
+            log.info("Run finished after the Terminal window was closed: stopping")
+            soulseek.SLSKD.stop()
+            os._exit(0)
+        threading.Thread(target=_finish_then_quit, daemon=True).start()
     signal.signal(signal.SIGHUP, _hangup)
+    for sig in (signal.SIGTERM,):
+        signal.signal(sig, lambda s, _f: (log.warning("Stopped by signal %s", s), soulseek.SLSKD.stop(), os._exit(0)))
     port = int(config.load()["app_port"])
     if not os.environ.pop("TRACKGRABBER_NO_OPEN", None):
         threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{port}")).start()

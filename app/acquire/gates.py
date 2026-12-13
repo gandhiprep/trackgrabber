@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-from . import config
+from .. import config
 
 log = logging.getLogger(__name__)
 

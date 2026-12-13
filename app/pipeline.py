@@ -17,7 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from . import config, gates, rekordbox, report, soulseek, soundcloud, tagging, textmatch
+from . import config, report, tagging, textmatch
+from .acquire import gates, soulseek
+from .libraries import rekordbox
+from .sources import soundcloud
 from .models import (CHECKING, DONE, DOWNLOADING, FAILED, IN_LIBRARY, NEEDS_REVIEW, QUEUED, SKIPPED,
                      Job, Review, TrackJob)
 

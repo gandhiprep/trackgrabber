@@ -47,4 +47,13 @@ Files go to `~/Downloads/<playlist name>/`.
 
 ## For developers
 
-Python 3.12, FastAPI, Playwright, yt-dlp, pyrekordbox, slskd. Run tests with `.venv/bin/python -m pytest tests`. The Rekordbox tests need `RB_TESTDATA` pointing at pyrekordbox's `.testdata/rekordbox 6` folder.
+Python 3.12, FastAPI, Playwright, yt-dlp, pyrekordbox, slskd.
+
+Code layout:
+
+- `app/sources/`: where track lists come from (SoundCloud today).
+- `app/acquire/`: ways to get a file (download gates, Soulseek).
+- `app/libraries/`: DJ libraries the app reads and writes (Rekordbox today).
+- `app/textmatch.py`, `app/tagging.py`, `app/models.py`: shared matching, tagging and data types.
+- `app/pipeline.py`, `app/main.py`, `app/updater.py`, `app/report.py`: the app itself. `app.main` and `app.updater` must stay at these paths, because installed copies start and update through them.
+ Run tests with `.venv/bin/python -m pytest tests`. The Rekordbox tests need `RB_TESTDATA` pointing at pyrekordbox's `.testdata/rekordbox 6` folder.

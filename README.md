@@ -14,18 +14,22 @@ Files go to `~/Downloads/<playlist name>/`.
 
 ## Install (once)
 
-1. Download this repo: green **Code** button → **Download ZIP**, then unzip it somewhere like `~/Applications/TrackGrabber`. Or use `git clone`.
-2. macOS blocks double-clicking scripts downloaded from the internet ("Apple could not verify…"). Run setup from **Terminal** instead (Applications → Utilities → Terminal), pasting this one line (it assumes the folder is in Downloads):
+Works on any Mac, Apple silicon or Intel. Do this once on each Mac you use.
+
+1. Download this repo: green **Code** button → **Download ZIP**. If your browser didn't unzip it, double-click the zip. You get a folder called `trackgrabber-main` in Downloads.
+2. Move it somewhere permanent and run setup. macOS blocks double-clicking scripts downloaded from the internet ("Apple could not verify…"), so open **Terminal** (Applications → Utilities → Terminal) and paste this:
 
    ```bash
-   xattr -dr com.apple.quarantine ~/Downloads/TrackGrabber && bash ~/Downloads/TrackGrabber/setup.command
+   mkdir -p ~/Applications && mv ~/Downloads/trackgrabber-main ~/Applications/TrackGrabber && bash ~/Applications/TrackGrabber/setup.command
    ```
+
+   If you move the folder later, run `setup.command` again from its new place so the app can find it.
 
    It installs everything into the folder and into `~/Library/Application Support/TrackGrabber`. It takes a few minutes. Setup also creates a **TrackGrabber** app in the Applications folder inside your home folder. Open it from Spotlight (Cmd+Space, type TrackGrabber) or drag it to the Dock. If macOS ever blocks a file again, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
 
 ## Use
 
-1. Open the **TrackGrabber** app (or, in Terminal: `bash ~/Downloads/TrackGrabber/start.command`). Your browser opens at http://localhost:8484. Keep the Terminal window open while you use it.
+1. Open the **TrackGrabber** app (or, in Terminal: `bash ~/Applications/TrackGrabber/start.command`). Your browser opens at http://localhost:8484. Keep the Terminal window open while you use it.
 2. First time only, open **Settings**:
    - Enter your **Soulseek username and password**. Quit Soulseek QT while TrackGrabber runs, because one account can only be online once.
    - Enter the **email for gates** (some download gates ask for one).
@@ -33,6 +37,14 @@ Files go to `~/Downloads/<playlist name>/`.
    - Optional but recommended: add a **GitHub token** (instructions are in Settings). Then the app sends a problem report to the trackgrabber repo after any run where something went wrong, and installs fixes from it each time it starts.
 3. Paste a link, check the playlist name, and click **Grab**. Tracks marked **Needs you** have a question waiting.
 4. Something looks wrong? Click **Report a problem** on the run and say what happened.
+
+## Using more than one Mac
+
+Code updates reach every Mac by themselves once each has a GitHub token in Settings. These stay separate on each Mac, on purpose:
+
+- **Settings and logins.** Enter them once per Mac, and click **Connect accounts** on each. Don't copy the `TrackGrabber` data folder between Macs: it holds passwords, and macOS ties the browser logins to the Mac they were made on.
+- **Rekordbox library.** The app reads and writes the library on the Mac it runs on. A song you only own on the other Mac counts as missing, so run it on the Mac that has your main library.
+- **Soulseek.** One account can only be online once, so quit TrackGrabber on one Mac before opening it on the other.
 
 ## Good to know
 

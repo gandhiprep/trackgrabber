@@ -1,0 +1,27 @@
+# TrackGrabber: instructions for coding agents
+
+A local Mac web app (FastAPI backend in `app/`, single page in `static/index.html`, served at http://localhost:8484). Personal use only: the SoundCloud ripping and Soulseek features are not part of any paid product.
+
+Engineering process: [gandhiprep/engineering-harness](https://github.com/gandhiprep/engineering-harness) `WORKFLOW.md`. That repo may not be checked out next to this one, so the rules that matter are repeated here.
+
+## Tests (verified 2026-12-29: 14 passed, 1 skipped)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
+.venv/bin/python -m pytest -q tests
+```
+
+Run them before every push. A behavior change gets a focused test in `tests/` first (watch it fail, then make it pass). A bug fix gets a regression test.
+
+## Simulated user testing
+
+Every user-visible change also gets a simulated user test before it is called done, following [skills/simulated-user-testing](https://github.com/gandhiprep/engineering-harness/blob/main/skills/simulated-user-testing/SKILL.md). First list the blast radius, which is everything the change can touch:
+
+- the pipeline steps: library check, SoundCloud download, gates, Soulseek search, stream fallback
+- the Rekordbox playlist write and its backup
+- Settings and stored logins
+- the problem report and the self-updater
+
+Then walk the UI as a DJ who pastes a playlist link and expects new tracks in Rekordbox. Rekordbox, Soulseek and real logins exist only on Jai's Mac. Where you can't run them, mark those steps as unverified. Never fake a pass.
+
+Never commit anything from `~/Library/Application Support/TrackGrabber` (passwords, logins, settings).

@@ -16,7 +16,7 @@ def settings(tmp_path, monkeypatch):
     src = Path(TESTDATA)
     shutil.copy(src / "master_locked.db", tmp_path / "master.db")
     shutil.copy(src / "masterPlaylists6_template.xml", tmp_path / "masterPlaylists6.xml")
-    import importlib, app.config as cfg, app.rekordbox as rb
+    import importlib, app.config as cfg, app.libraries.rekordbox as rb
     importlib.reload(cfg); importlib.reload(rb)
     s = cfg.load()
     s["rekordbox_db_path"] = str(tmp_path / "master.db")
@@ -30,7 +30,7 @@ def _wav(path: Path):
 
 
 def test_index_and_playlist(settings, tmp_path):
-    import app.rekordbox as rb
+    import app.libraries.rekordbox as rb
     from app import textmatch
     rb.LIBRARY.load(settings, max_age=0)
     assert rb.LIBRARY.tracks, rb.LIBRARY.error

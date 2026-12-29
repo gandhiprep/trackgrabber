@@ -15,8 +15,8 @@ from urllib.parse import parse_qs, unquote, urlparse, urlunparse
 import requests
 import yt_dlp
 
-from .models import SCTrack
-from . import textmatch
+from ..models import SCTrack
+from .. import textmatch
 
 log = logging.getLogger(__name__)
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "

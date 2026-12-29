@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from app.gates import BrowserWorker
+from app.acquire.gates import BrowserWorker
 
 
 def _worker():

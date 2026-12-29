@@ -21,7 +21,7 @@ from typing import Callable
 
 import requests
 
-from . import config, textmatch
+from .. import config, textmatch
 
 log = logging.getLogger(__name__)
 

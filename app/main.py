@@ -17,7 +17,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import config, gates, rekordbox, report, soulseek, soundcloud, updater
+from . import config, report, updater
+from .acquire import gates, soulseek
+from .libraries import rekordbox
+from .sources import soundcloud
 from .pipeline import MANAGER
 
 config.ensure_dirs()

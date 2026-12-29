@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, textmatch
+from .. import config, textmatch
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()

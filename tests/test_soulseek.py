@@ -7,7 +7,8 @@ import pytest
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("TRACKGRABBER_DATA", str(tmp_path))
     import importlib
-    from app import config, soulseek
+    from app import config
+    from app.acquire import soulseek
     importlib.reload(config)
     importlib.reload(soulseek)
     return tmp_path, config, soulseek
@@ -26,7 +27,8 @@ def test_slskd_config_creates_required_folders(data_dir):
 
 
 def test_broad_queries():
-    from app import soulseek, textmatch
+    from app import textmatch
+    from app.acquire import soulseek
     q = soulseek.queries_for(textmatch.parse("Naomi Sharon", "Another Life (Nick Morgan Remix)"))
     assert "another life" in q          # broad title-only search
     assert all(len(x.split()) <= 7 for x in q)

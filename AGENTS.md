@@ -24,4 +24,10 @@ Every user-visible change also gets a simulated user test before it is called do
 
 Then walk the UI as a DJ who pastes a playlist link and expects new tracks in Rekordbox. Rekordbox, Soulseek and real logins exist only on Jai's Mac. Where you can't run them, mark those steps as unverified. Never fake a pass.
 
+## Before you ask Jai or merge
+
+- Finish every check before you merge, on the route people really take to it. If you can't check a part people depend on, hold it back. Jai should never be the one who finds the problem.
+- Do setup, settings and checks yourself wherever you have access. Look up the current state before asking Jai for anything, and ask only for what Jai alone can do.
+- Pick the browser yourself, a cloud one where the app can run there, so Jai's own isn't disturbed.
+
 Never commit anything from `~/Library/Application Support/TrackGrabber` (passwords, logins, settings).

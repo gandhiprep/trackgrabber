@@ -1,0 +1,12 @@
+{
+  "visible": [
+    "static/*"
+  ],
+  "hidden": [],
+  "screens": {
+    "/": [
+      "static/*"
+    ]
+  },
+  "baseline_sha256": "55655e985cfdd828d57054b5a915ae8c84f7a43042d8663af91280ef5d7ab513"
+}

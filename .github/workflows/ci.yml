@@ -21,3 +21,5 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q tests
+      - name: Design review done for anything people can see (design-review/README.md)
+        run: python scripts/test_design_review.py && python scripts/design_review.py check

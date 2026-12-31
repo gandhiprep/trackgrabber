@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -75,6 +76,17 @@ def _loads_ok(root: Path) -> bool:
     return r.returncode == 0
 
 
+def _design_reviewed(z: zipfile.ZipFile) -> bool:
+    """Runs the new version's own check that someone reviewed its screens (design-review/README.md)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        z.extractall(tmp)
+        top = next(p for p in Path(tmp).iterdir() if p.is_dir())
+        r = subprocess.run([sys.executable, "scripts/design_review.py", "check"], cwd=top, capture_output=True, timeout=60)
+    if r.returncode:
+        print((r.stdout + r.stderr).decode(errors="replace")[-2000:])
+    return r.returncode == 0
+
+
 def _install_requirements(root: Path) -> None:
     uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
     subprocess.run([uv, "pip", "install", "--python", str(root / ".venv" / "bin" / "python"),
@@ -88,6 +100,9 @@ def update(settings: dict, root: Path = config.ROOT) -> str:
     r = requests.get(f"{API}/repos/{repo}/zipball/{sha}", headers=_headers(settings["github_token"]), timeout=180)
     r.raise_for_status()
     z = zipfile.ZipFile(io.BytesIO(r.content))
+
+    if not _design_reviewed(z):
+        return f"Update {sha[:7]} hasn't had its design review yet, so the current version was kept"
 
     # back up the current code
     shutil.rmtree(BACKUP, ignore_errors=True)

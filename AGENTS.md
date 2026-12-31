@@ -4,7 +4,7 @@ A local Mac web app (FastAPI backend in `app/`, single page in `static/index.htm
 
 Engineering process: [gandhiprep/engineering-harness](https://github.com/gandhiprep/engineering-harness) `WORKFLOW.md`. That repo may not be checked out next to this one, so the rules that matter are repeated here.
 
-## Tests (verified 2026-12-29: 14 passed, 1 skipped)
+## Tests (verified 2026-12-31: 16 passed, 1 skipped)
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
@@ -23,6 +23,10 @@ Every user-visible change also gets a simulated user test before it is called do
 - the problem report and the self-updater
 
 Then walk the UI as a DJ who pastes a playlist link and expects new tracks in Rekordbox. Rekordbox, Soulseek and real logins exist only on Jai's Mac. Where you can't run them, mark those steps as unverified. Never fake a pass.
+
+## Design review: updates stop without it
+
+Any change to `static/` needs a design review by someone who didn't build it, at phone and desktop size, saved in `design-review/`. CI fails without one, and the app won't install the update. Steps and the reviewer's prompt are in `design-review/README.md`. Start with `python3 scripts/design_review.py status`. Don't edit the baseline, the config or the check to get past it. Text the page gets from `app/` isn't covered, so have the reviewer look at that too when you change it.
 
 ## Before you ask Jai or merge
 
